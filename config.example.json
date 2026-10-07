@@ -11,6 +11,10 @@
     "prediction": {
       "provider": "openai",
       "model": "gpt-6-luna"
+    },
+    "explanation": {
+      "provider": "openai",
+      "model": "gpt-6-luna"
     }
   },
   "markets": {

@@ -121,6 +121,10 @@ Decision (2026-10-06): to keep inference costs down, the first version uses Open
 
 The project should be easy to extend from one model to multiple models.
 
+Decision (2026-10-06): OpenAI's Decisions API is available as a second prediction provider (`"provider": "openai-decisions"`; see docs/2026-10-06-decisions-plan.md).
+- It returns calibrated probabilities but no reasoning, so the chosen trade gets an explanation written after the decision, labelled as such.
+- Both providers will be compared on the same news before the paper run starts, and one will be used for the whole run.
+
 ---
 
 # Kalshi

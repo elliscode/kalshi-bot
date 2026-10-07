@@ -3,7 +3,8 @@ import { parseArgs } from 'node:util';
 import { loadConfig } from './config/config.ts';
 import { migrate, openDb, openMigratedDb, type DB } from './db/db.ts';
 import { dollarsToTicks, formatDollars } from './money.ts';
-import { newsModelFromConfig, predictionModelFromConfig } from './models/factory.ts';
+import { explainerFromConfig, newsModelFromConfig, predictionModelFromConfig } from './models/factory.ts';
+import { compareProviders } from './compare.ts';
 import { FakeModel } from './models/providers/fake.ts';
 import { addFeed, listFeeds, setFeedEnabled } from './news/feeds.ts';
 import { RssFeedIngestor } from './news/RssFeedIngestor.ts';
@@ -27,8 +28,10 @@ const USAGE = `Usage: node src/cli.ts <command> [options]
   feeds add <url> --name <name> [--category <c>]
   feeds disable <id|url>          Stop ingesting a feed (history is kept)
   feeds enable <id|url>
-  run [--dry-run] [--fake-models] [--no-page-fetch] [--max-events N]
-                                  Run the daily pipeline now
+  run [--dry-run] [--fake-models] [--no-page-fetch] [--max-events N] [--prediction-provider P]
+                                  Run the daily pipeline now (P: openai | openai-decisions,
+                                  overrides config for this run)
+  compare                         Prediction providers side by side for recent runs
   resolve                         Settle the open position / record market results
   snapshot                        Snapshot the open position's market
   serve                           Start the dashboard server and the scheduler
@@ -51,6 +54,7 @@ async function main(): Promise<void> {
       'fake-models': { type: 'boolean' },
       'no-page-fetch': { type: 'boolean' },
       'max-events': { type: 'string' },
+      'prediction-provider': { type: 'string' },
       ticker: { type: 'string' },
       side: { type: 'string' },
       count: { type: 'string' },
@@ -125,7 +129,8 @@ async function main(): Promise<void> {
         kalshi: rt.kalshi,
         ingestor: new RssFeedIngestor(),
         newsModel: fake ?? newsModelFromConfig(cfg),
-        predictionModel: fake ?? predictionModelFromConfig(cfg),
+        predictionModel: fake ?? predictionModelFromConfig(cfg, values['prediction-provider']),
+        explainer: fake ?? explainerFromConfig(cfg),
         executor: rt.executor,
         dryRun: values['dry-run'] ?? false,
         fetchPages: !values['no-page-fetch'],
@@ -152,6 +157,9 @@ async function main(): Promise<void> {
       await startServer(db, cfg, runtime());
       return;
     }
+    case 'compare':
+      compareProviders(db, cfg);
+      return;
     case 'live': {
       await liveCommand(db, cfg, sub, positionals.slice(2), values);
       return;

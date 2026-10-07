@@ -5,7 +5,7 @@ import { nowIso } from '../db/db.ts';
 import type { ModelCallMeta } from './types.ts';
 
 export function estimateCostUsd(meta: ModelCallMeta, pricing: Config['models']['pricing']): number | null {
-  const p = pricing[meta.model];
+  const p = pricing[meta.provider + '/' + meta.model] ?? pricing[meta.model];
   if (!p || meta.inputTokens === null || meta.outputTokens === null) return null;
   const cached = meta.cachedInputTokens ?? 0;
   return ((meta.inputTokens - cached) * p.inputPerMTok + cached * p.cachedInputPerMTok + meta.outputTokens * p.outputPerMTok) / 1e6;
@@ -14,7 +14,7 @@ export function estimateCostUsd(meta: ModelCallMeta, pricing: Config['models']['
 export function recordModelRun(
   db: DB,
   runId: string | null,
-  role: 'summary' | 'prediction' | 'prewarm',
+  role: 'summary' | 'prediction' | 'prewarm' | 'explanation',
   meta: ModelCallMeta,
   error: string | null,
   pricing: Config['models']['pricing'],

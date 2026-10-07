@@ -41,6 +41,9 @@ export interface PredictionModel {
   readonly provider: string;
   readonly model: string;
   readonly predictionPromptVersion: string;
+  // False when predictions come without written reasoning (the chosen trade then gets an
+  // explanation from a TradeExplainer).
+  readonly writesReasoning: boolean;
   // `cacheKey` groups calls that share the same news prefix (one run) for provider prompt caching.
   estimateProbabilities(event: EventContext, news: NewsItem[], cacheKey: string): Promise<ModelResult<MarketPrediction[]>>;
   // Optional: prepare the provider's prompt cache for a run's shared news prefix.

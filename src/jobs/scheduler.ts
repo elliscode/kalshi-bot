@@ -4,7 +4,7 @@
 import cron from 'node-cron';
 import type { Config } from '../config/config.ts';
 import type { DB } from '../db/db.ts';
-import { newsModelFromConfig, predictionModelFromConfig } from '../models/factory.ts';
+import { explainerFromConfig, newsModelFromConfig, predictionModelFromConfig } from '../models/factory.ts';
 import { RssFeedIngestor } from '../news/RssFeedIngestor.ts';
 import type { Runtime } from '../runtime.ts';
 import { runDaily } from './dailyRun.ts';
@@ -31,7 +31,7 @@ export function startScheduler(db: DB, cfg: Config, rt: Runtime): () => void {
       await runDaily({
         db, cfg, kalshi: rt.kalshi, ingestor: new RssFeedIngestor(),
         newsModel: newsModelFromConfig(cfg), predictionModel: predictionModelFromConfig(cfg),
-        executor: rt.executor,
+        explainer: explainerFromConfig(cfg), executor: rt.executor,
       });
     }), { ...opts, name: 'daily' }),
     cron.schedule(cfg.schedule.resolve, guard('resolve', async () => {

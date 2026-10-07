@@ -31,6 +31,24 @@ Both model roles default to OpenAI's `gpt-6-luna` model. They are set in `config
 
 Without a pricing entry, the run log reports the cost as unknown rather than guessing it.
 
+### Prediction providers
+
+`models.prediction.provider` picks how probabilities are made. Summaries always use the Responses API.
+
+| Provider | API | Per market | Reasoning |
+|---|---|---|---|
+| `openai` (default) | Responses, structured JSON | probability, confidence, reasoning, cited articles | written by the model as it predicts |
+| `openai-decisions` | [Decisions](https://developers.openai.com/api/docs/guides/decisions) (beta, `gpt-6-luna` only) | a calibrated probability, plus an evidence score (none / weak / moderate / strong) that becomes the confidence | none. The chosen trade gets an explanation from `models.explanation`, stored as "Explanation (written after the decision): …" |
+
+**To compare them** on the same day's news, use a scratch database, then compare. After the markets settle, `resolve` adds each provider's calibration (Brier score):
+
+```sh
+node src/cli.ts run --dry-run --db data/compare.db --prediction-provider openai
+node src/cli.ts run --dry-run --db data/compare.db --prediction-provider openai-decisions
+node src/cli.ts compare --db data/compare.db
+node src/cli.ts resolve --db data/compare.db    # later, once those markets have closed
+```
+
 ## Command line
 
 ```sh

@@ -6,8 +6,10 @@ import { z } from 'zod';
 import type { ArticleInput, ArticleSummary, NewsModel } from '../NewsModel.ts';
 import type { EventContext, MarketPrediction, NewsItem, PredictionModel } from '../PredictionModel.ts';
 import {
-  MARKET_PREDICTION_PROMPT, NEWS_SUMMARY_PROMPT, eventMessage, newsMessage, promptText, summaryUserMessage,
+  MARKET_PREDICTION_PROMPT, NEWS_SUMMARY_PROMPT, TRADE_EXPLANATION_PROMPT, eventMessage, newsMessage, promptText,
+  summaryUserMessage, tradeExplanationMessage, type TradeToExplain,
 } from '../prompts.ts';
+import type { TradeExplainer, TradeExplanation } from '../TradeExplainer.ts';
 import { ModelCallError, type ModelCallMeta, type ModelResult } from '../types.ts';
 
 const SummarySchema = z.object({ line1: z.string().min(1), line2: z.string().min(1), line3: z.string().min(1) });
@@ -66,11 +68,22 @@ function cachedNewsMessage(news: NewsItem[]): Message {
   return { role: 'user', content: [{ type: 'input_text', text: newsMessage(news), prompt_cache_breakpoint: { mode: 'explicit' } }] };
 }
 
-export class OpenAiModel implements NewsModel, PredictionModel {
+const ExplanationSchema = z.object({ explanation: z.string().min(1), relevant_article_ids: z.array(z.string()) });
+
+const EXPLANATION_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['explanation', 'relevant_article_ids'],
+  properties: { explanation: { type: 'string' }, relevant_article_ids: { type: 'array', items: { type: 'string' } } },
+};
+
+export class OpenAiModel implements NewsModel, PredictionModel, TradeExplainer {
   readonly provider = 'openai';
   readonly model: string;
   readonly summaryPromptVersion = NEWS_SUMMARY_PROMPT;
   readonly predictionPromptVersion = MARKET_PREDICTION_PROMPT;
+  readonly explanationPromptVersion = TRADE_EXPLANATION_PROMPT;
+  readonly writesReasoning = true;
   private readonly client: OpenAI;
 
   constructor(model: string, apiKey: string | undefined) {
@@ -153,6 +166,26 @@ export class OpenAiModel implements NewsModel, PredictionModel {
       { key: cacheKey },
     );
     return { value: validatePredictions(json, event, news, meta), meta };
+  }
+
+  // Explains an already-chosen trade (used when the prediction provider writes no reasoning).
+  async explainTrade(trade: TradeToExplain, news: NewsItem[]): Promise<ModelResult<TradeExplanation>> {
+    const { json, meta } = await this.call(
+      this.explanationPromptVersion,
+      [{ role: 'user', content: newsMessage(news) }, { role: 'user', content: tradeExplanationMessage(trade) }],
+      'trade_explanation',
+      EXPLANATION_JSON_SCHEMA,
+    );
+    const parsed = ExplanationSchema.safeParse(json);
+    if (!parsed.success) throw new ModelCallError('invalid explanation: ' + parsed.error.message, meta);
+    const ids = new Set(news.map((n) => n.id));
+    return {
+      value: {
+        explanation: parsed.data.explanation.replace(/\s+/g, ' ').trim(),
+        relevantArticleIds: parsed.data.relevant_article_ids.filter((id) => ids.has(id)),
+      },
+      meta,
+    };
   }
 
   // Writes the shared prefix (instructions + schema + news, up to the breakpoint) to the cache

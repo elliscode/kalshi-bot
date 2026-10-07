@@ -34,9 +34,12 @@ const ConfigSchema = z.object({
   }),
   models: z.object({
     summary: ModelRef,
+    // provider "openai" (Responses API, writes reasoning) or "openai-decisions" (Decisions API).
     prediction: ModelRef,
-    // USD per million tokens, keyed by model name. Fill in from OpenAI's pricing page; models
-    // without an entry are logged with an unknown cost.
+    // Writes the explanation for a chosen trade when the prediction provider writes none.
+    explanation: ModelRef,
+    // USD per million tokens, keyed by "provider/model" or just "model". Fill in from OpenAI's
+    // pricing page; models without an entry are logged with an unknown cost.
     pricing: z.record(z.string(), Pricing),
   }),
   news: z.object({
@@ -65,6 +68,8 @@ const ConfigSchema = z.object({
   prediction: z.object({
     concurrency: z.number().int().positive(),
     maxCallsPerRun: z.number().int().positive(),
+    // Decisions API: markets per call (2 questions each); larger events are split.
+    decisionsMaxMarketsPerCall: z.number().int().positive(),
   }),
   schedule: z.object({
     enabled: z.boolean(),
@@ -99,7 +104,12 @@ export const DEFAULTS: Config = {
   models: {
     summary: { provider: 'openai', model: 'gpt-6-luna' },
     prediction: { provider: 'openai', model: 'gpt-6-luna' },
-    pricing: {},
+    explanation: { provider: 'openai', model: 'gpt-6-luna' },
+    pricing: {
+      // Decisions API: $0.10 per million input tokens, no output charge (guide, 2026-10). Cached
+      // input is priced at the full rate until bills show otherwise.
+      'openai-decisions/gpt-6-luna': { inputPerMTok: 0.1, cachedInputPerMTok: 0.1, outputPerMTok: 0 },
+    },
   },
   news: {
     lookbackHours: 24,
@@ -112,7 +122,7 @@ export const DEFAULTS: Config = {
   // 20-80% only: keeps the model's long-shot overconfidence out of trades.
   eligibility: { maxSpread: 0.1, minYesAsk: 0.2, maxYesAsk: 0.8, minVolume24h: 1 },
   strategy: { minEvPerDollar: 0.05, minEdgePts: 5, minConfidence: 0.5 },
-  prediction: { concurrency: 4, maxCallsPerRun: 250 },
+  prediction: { concurrency: 4, maxCallsPerRun: 250, decisionsMaxMarketsPerCall: 20 },
   schedule: {
     enabled: true,
     dailyRun: '0 10 * * *',

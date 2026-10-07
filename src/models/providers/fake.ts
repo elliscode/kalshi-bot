@@ -2,7 +2,8 @@
 import crypto from 'node:crypto';
 import type { ArticleInput, ArticleSummary, NewsModel } from '../NewsModel.ts';
 import type { EventContext, MarketPrediction, NewsItem, PredictionModel } from '../PredictionModel.ts';
-import { MARKET_PREDICTION_PROMPT, NEWS_SUMMARY_PROMPT } from '../prompts.ts';
+import { MARKET_PREDICTION_PROMPT, NEWS_SUMMARY_PROMPT, TRADE_EXPLANATION_PROMPT, type TradeToExplain } from '../prompts.ts';
+import type { TradeExplanation } from '../TradeExplainer.ts';
 import type { ModelCallMeta, ModelResult } from '../types.ts';
 
 function meta(promptVersion: string, request: unknown, response: unknown): ModelCallMeta {
@@ -32,6 +33,9 @@ export interface FakeOptions {
   predict?: (ticker: string, marketProbability: number) => Partial<MarketPrediction> | null;
   failSummaries?: boolean;
   failPredictions?: boolean;
+  // Act like a provider that writes no reasoning (e.g. the Decisions API).
+  writesReasoning?: boolean;
+  failExplanations?: boolean;
 }
 
 export class FakeModel implements NewsModel, PredictionModel {
@@ -39,10 +43,19 @@ export class FakeModel implements NewsModel, PredictionModel {
   readonly model = 'fake';
   readonly summaryPromptVersion = NEWS_SUMMARY_PROMPT;
   readonly predictionPromptVersion = MARKET_PREDICTION_PROMPT;
+  readonly explanationPromptVersion = TRADE_EXPLANATION_PROMPT;
+  readonly writesReasoning: boolean;
   private readonly opts: FakeOptions;
 
   constructor(opts: FakeOptions = {}) {
     this.opts = opts;
+    this.writesReasoning = opts.writesReasoning ?? true;
+  }
+
+  async explainTrade(trade: TradeToExplain, news: NewsItem[]): Promise<ModelResult<TradeExplanation>> {
+    if (this.opts.failExplanations) throw new Error('fake explanation failure');
+    const value = { explanation: 'Fake explanation for ' + trade.ticker + '.', relevantArticleIds: news.slice(0, 1).map((n) => n.id) };
+    return { value, meta: meta(this.explanationPromptVersion, { ticker: trade.ticker }, value) };
   }
 
   async summarize(article: ArticleInput): Promise<ModelResult<ArticleSummary>> {
@@ -61,7 +74,7 @@ export class FakeModel implements NewsModel, PredictionModel {
         // Market price nudged by up to +/-10 points.
         modelProbability: Math.min(0.99, Math.max(0.01, m.marketProbability + (unit(m.ticker) - 0.5) * 0.2)),
         confidence: 0.5,
-        reasoning: 'Fake prediction.',
+        reasoning: this.writesReasoning ? 'Fake prediction.' : '(no written reasoning)',
         relevantArticleIds: news.slice(0, 1).map((n) => n.id),
       };
       return { ...base, ...(this.opts.predict?.(m.ticker, m.marketProbability) ?? {}) };

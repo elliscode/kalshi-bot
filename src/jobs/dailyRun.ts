@@ -8,6 +8,7 @@ import { insertSnapshot, loadEvents, loadSeries, upsertMarket, type CachedEvent,
 import type { Market } from '../kalshi/types.ts';
 import { dollarsToTicks, formatDollars, formatPct } from '../money.ts';
 import type { NewsModel } from '../models/NewsModel.ts';
+import { AFTER_THE_DECISION, type TradeExplainer } from '../models/TradeExplainer.ts';
 import {
   articleRef, parseArticleRef, type EventContext, type MarketPrediction, type NewsItem, type PredictionModel,
 } from '../models/PredictionModel.ts';
@@ -38,6 +39,8 @@ export interface DailyRunDeps {
   newsModel: NewsModel;
   predictionModel: PredictionModel;
   executor: ExecutionService;
+  // Explains the chosen trade when the prediction provider writes no reasoning (Decisions API).
+  explainer?: TradeExplainer;
   now?: () => Date;
   dryRun?: boolean;
   fetchPages?: boolean;
@@ -446,6 +449,29 @@ async function runDailyInner(deps: DailyRunDeps): Promise<DailyRunResult> {
       log.line('  Edge: ' + signed(c.edgePts) + ' pts');
       log.line('  Fill: ' + pos.contracts + ' @ ' + formatDollars(pos.avgPrice) + ' = ' + formatDollars(pos.cost) + ' + fee ' + formatDollars(pos.fee));
       log.line('  Bet: ' + formatDollars(tier.bet) + ' tier, EV ' + formatDollars(pos.ev) + ' (' + (pos.evPerDollar * 100).toFixed(1) + '% per $)');
+      // The Decisions API writes no reasoning: explain the chosen trade, labelled as written after
+      // the decision. A failed explanation doesn't block the trade.
+      let reasoning = c.prediction.reasoning;
+      let articleRefs = c.prediction.relevantArticleIds;
+      if (!pm.writesReasoning) {
+        reasoning = AFTER_THE_DECISION + '(explanation unavailable)';
+        if (deps.explainer) {
+          try {
+            const ex = await deps.explainer.explainTrade({
+              ticker: c.market.ticker, title: c.market.title, yesSubTitle: c.market.yesSubTitle,
+              rules: [c.market.rulesPrimary, c.market.rulesSecondary].filter(Boolean).join(' '), closeTime: c.market.closeTime,
+              direction, marketProbability: c.marketProbability, modelProbability: c.prediction.modelProbability,
+            }, news);
+            recordModelRun(db, runId, 'explanation', ex.meta, null, cfg.models.pricing);
+            reasoning = AFTER_THE_DECISION + ex.value.explanation;
+            articleRefs = ex.value.relevantArticleIds;
+          } catch (err) {
+            if (err instanceof ModelCallError) recordModelRun(db, runId, 'explanation', err.meta, err.message, cfg.models.pricing);
+            log.line('  explanation failed (trading anyway): ' + (err instanceof Error ? err.message : String(err)));
+          }
+        }
+        log.line('  ' + reasoning);
+      }
       if (deps.dryRun) {
         log.line('  DRY RUN — no trade recorded' + (deps.executor.mode === 'LIVE' ? ', no order placed' : ''));
         return { decision: 'NO TRADE', reason: 'DRY RUN — would trade ' + direction + ' ' + c.market.ticker, tradeId: null };
@@ -457,8 +483,8 @@ async function runDailyInner(deps: DailyRunDeps): Promise<DailyRunResult> {
         limitPrice: Math.max(...pos.fills.map((f) => f.price)),
         betAmount: tier.bet, marketProbability: c.marketProbability, modelProbability: c.prediction.modelProbability,
         probabilityEdgePts: c.edgePts, modelConfidence: c.prediction.confidence, estimatedGrossPayout: pos.payout,
-        estimatedNetProfit: pos.payout - pos.cost - pos.fee, expectedValue: pos.ev, reasoning: c.prediction.reasoning,
-        newsArticleIds: c.prediction.relevantArticleIds.map(parseArticleRef).filter((n): n is number => n !== null),
+        estimatedNetProfit: pos.payout - pos.cost - pos.fee, expectedValue: pos.ev, reasoning,
+        newsArticleIds: articleRefs.map(parseArticleRef).filter((n): n is number => n !== null),
         modelProvider: pm.provider, modelName: pm.model, promptVersion: pm.predictionPromptVersion,
         predictionId: c.predictionId, snapshotId: c.snapshotId, orderbookJson: JSON.stringify(book.raw),
       }, clock());
