@@ -78,14 +78,25 @@
   async function loadSummary() {
     const s = await api('/summary');
     const exp = s.experiment;
+    const badge = $('#mode-badge');
+    badge.textContent = s.mode === 'LIVE' ? s.modeLabel : 'PAPER · fake money';
+    badge.className = 'badge ' + (s.modeLabel === 'LIVE · REAL MONEY' ? 'live' : s.mode === 'LIVE' ? 'demo' : 'paper');
+    const banner = $('#pause-banner');
+    banner.hidden = !s.pause.paused;
+    if (s.pause.paused) banner.textContent = 'TRADING PAUSED since ' + when(s.pause.at) + ': ' + s.pause.reason;
     const tiles = [
       tile('Current bankroll', money(s.balance)),
       tile('Starting bankroll', money(s.startingBankroll)),
       tile('Total P/L', money(s.pnl, true), cls(s.pnl)),
       tile('Bet tier', money(s.tier.tierBet)),
       tile('Next tier at', money(s.tier.nextThreshold)),
-      tile('Experiment', exp ? 'Day ' + Math.min(exp.day, exp.duration_days) + ' / ' + exp.duration_days : 'Not started'),
+      tile('Experiment', exp ? 'Day ' + exp.day : 'Not started'),
     ];
+    if (s.mode === 'LIVE') {
+      const r = s.reconcile;
+      tiles.push(tile('Kalshi cash', r ? money(r.kalshiBalance) : '–'));
+      tiles.push(tile('Last reconciliation', r ? (r.ok ? 'OK' : 'MISMATCH') + '<div class="small muted">' + when(r.at) + '</div>' : 'never', r && !r.ok ? 'bad' : ''));
+    }
     $('#bankroll-tiles').innerHTML = tiles.join('');
     if (exp?.stopped_at) {
       $('#bankroll-tiles').insertAdjacentHTML('afterend', '<p class="warn">Experiment stopped: ' + esc(exp.stop_reason) + '</p>');

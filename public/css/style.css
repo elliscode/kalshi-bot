@@ -215,3 +215,13 @@ body.login { display: grid; place-items: center; min-height: 100vh; padding: 16p
 }
 
 .position + .position { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+
+.badge.demo { color: var(--accent); border: 1px solid var(--accent); background: transparent; }
+.badge.live { color: #fff; background: var(--bad); }
+.banner {
+  background: var(--bad);
+  color: #fff;
+  border-radius: 10px;
+  padding: 12px 16px;
+  font-weight: 600;
+}

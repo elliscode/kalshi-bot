@@ -38,6 +38,11 @@ export interface PaperTradeRow {
   actual_pnl: number | null;
   resolved_at: string | null;
   stale: number;
+  mode: 'PAPER' | 'LIVE';
+  kalshi_order_id: string | null;
+  client_order_id: string | null;
+  modelled_contract_price: number | null;
+  modelled_fees: number | null;
 }
 
 // Several positions can be open at once (the limit is one new trade per day).

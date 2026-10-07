@@ -18,20 +18,23 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO="$(pwd)"
 AGENTS_DIR="${LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
-PREFIX="com.elliscode.kalshi-bot"
+# Named after this folder, so separate clones (e.g. kalshi-bot for paper and kalshi-bot-live for
+# live) install separate services: com.elliscode.kalshi-bot.server, com.elliscode.kalshi-bot-live.server
+INSTANCE="$(basename "$REPO" | tr -c 'A-Za-z0-9.-\n' '-')"
+LABEL_PREFIX="com.elliscode.$INSTANCE"
 DOMAIN="gui/$(id -u)"
 NAMES="server"
 if [ "${1:-}" = "--with-caddy" ]; then NAMES="server caddy"; fi
 
 unload() {
   for name in server caddy; do
-    launchctl bootout "$DOMAIN/$PREFIX.$name" 2>/dev/null || true
+    launchctl bootout "$DOMAIN/$LABEL_PREFIX.$name" 2>/dev/null || true
   done
 }
 
 if [ "${1:-}" = "--uninstall" ]; then
   unload
-  for name in server caddy; do rm -f "$AGENTS_DIR/$PREFIX.$name.plist"; done
+  for name in server caddy; do rm -f "$AGENTS_DIR/$LABEL_PREFIX.$name.plist"; done
   echo "Autostart removed."
   exit 0
 fi
@@ -53,13 +56,13 @@ write_agent() {
   shift
   local args=""
   for a in "$@"; do args+="    <string>$a</string>"$'\n'; done
-  cat > "$AGENTS_DIR/$PREFIX.$name.plist" <<PLIST
+  cat > "$AGENTS_DIR/$LABEL_PREFIX.$name.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>$PREFIX.$name</string>
+  <string>$LABEL_PREFIX.$name</string>
   <key>ProgramArguments</key>
   <array>
 $args  </array>
@@ -83,7 +86,7 @@ $args  </array>
 </dict>
 </plist>
 PLIST
-  plutil -lint -s "$AGENTS_DIR/$PREFIX.$name.plist"
+  plutil -lint -s "$AGENTS_DIR/$LABEL_PREFIX.$name.plist"
 }
 
 write_agent server "$NODE" "$REPO/src/cli.ts" serve
@@ -99,7 +102,8 @@ fi
 
 unload
 for name in $NAMES; do
-  launchctl bootstrap "$DOMAIN" "$AGENTS_DIR/$PREFIX.$name.plist"
+  launchctl bootstrap "$DOMAIN" "$AGENTS_DIR/$LABEL_PREFIX.$name.plist"
 done
-echo "Autostart installed and started. Logs: $REPO/logs/ (login codes: tail -f logs/server.log)"
+echo "Autostart installed and started as $LABEL_PREFIX.server. Logs: $REPO/logs/ (login codes: tail -f logs/server.log)"
+echo "Restart later with: launchctl kickstart -k $DOMAIN/$LABEL_PREFIX.server"
 echo "Stop any copy you started by hand (npm start) first, or it will clash on the port."

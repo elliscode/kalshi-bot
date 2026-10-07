@@ -1,6 +1,6 @@
 # Initial setup
 
-How to get the paper trader running on the Mac that will host it for the 30-day experiment, reachable at `https://kalshi.elliscode.com`.
+How to get the paper trader running on the Mac that will host it, reachable at `https://paper.kalshi.elliscode.com`.
 
 The setup has four parts:
 
@@ -79,7 +79,7 @@ The dry run takes a few minutes the first time, while it caches Kalshi event det
 Prediction prompt cache: ... input tokens cached (9x%)
 ```
 
-A dry run doesn't start the 30-day clock.
+A dry run doesn't start the experiment (day 1 is the first real run).
 
 ## 5. DNS
 
@@ -87,21 +87,21 @@ Add one record at your DNS provider for `elliscode.com`:
 
 | Type | Name | Value | TTL |
 |---|---|---|---|
-| CNAME | `kalshi` | `android.elliscode.com` | 300 |
+| CNAME | `paper.kalshi` | `android.elliscode.com` | 300 |
 
 A CNAME to `android.elliscode.com` keeps both names pointing at the same home IP. When that A record is updated, this one follows automatically.
 
-If your provider doesn't allow a CNAME here, use an A record for `kalshi` with the same IP address as `android.elliscode.com`.
+If your provider doesn't allow a CNAME here, use an A record for `paper.kalshi` with the same IP address as `android.elliscode.com`.
 
 Check that it resolves (this may take a few minutes):
 
 ```sh
-dig +short kalshi.elliscode.com
+dig +short paper.kalshi.elliscode.com
 ```
 
 The output should end with the same IP as `dig +short android.elliscode.com`.
 
-The login only issues codes to the home network: private LAN addresses, or whatever IP `kalshi.elliscode.com` resolves to. So this record also tells the app what "home" is.
+The login only issues codes to the home network: private LAN addresses, or whatever IP `paper.kalshi.elliscode.com` resolves to. So this record also tells the app what "home" is.
 
 ## 6. Router
 
@@ -116,7 +116,7 @@ The login only issues codes to the home network: private LAN addresses, or whate
 One Caddy should own port 443. If this Mac already runs android-on-kaios's Caddy, add this site to **that** Caddyfile (`~/git/android-on-kaios/Caddyfile`), below the existing `android.elliscode.com` block:
 
 ```caddyfile
-kalshi.elliscode.com {
+paper.kalshi.elliscode.com {
 	reverse_proxy 127.0.0.1:8090
 }
 ```
@@ -151,7 +151,7 @@ This installs a launchd agent that:
 
 Logs go to `logs/server.log`.
 
-- **The daily run** happens at 10:00 New York time. The first real run is day 1 of 30.
+- **The daily run** happens at 10:00 New York time. The first real run is day 1.
 - **To start today instead,** run `node src/cli.ts run` once by hand.
 - **The resolve job** settles positions every 15 minutes.
 
@@ -160,11 +160,11 @@ Logs go to `logs/server.log`.
 ```sh
 tail -f logs/server.log         # scheduler start, run output, login codes
 node src/cli.ts status          # day, bankroll, open positions, last run
-curl -sI https://kalshi.elliscode.com | head -1   # expect HTTP/2 200
+curl -sI https://paper.kalshi.elliscode.com | head -1   # expect HTTP/2 200
 ```
 
 To log in to the dashboard:
-1. From a device on the home Wi-Fi, open `https://kalshi.elliscode.com`.
+1. From a device on the home Wi-Fi, open `https://paper.kalshi.elliscode.com`.
 2. Find the 8-digit code in `logs/server.log`, in a line like `[login] code 12345678 for 192.168.x.x (home)`.
 3. Enter the code. The session lasts 4 months and then works from anywhere.
 
@@ -177,7 +177,7 @@ If the site doesn't open from home but works over mobile data, your router can't
 | Status | `node src/cli.ts status` |
 | Watch logs | `tail -f logs/server.log` |
 | Settle positions now | `node src/cli.ts resolve` |
-| Restart the server | `launchctl kickstart -k gui/$(id -u)/com.elliscode.kalshi-bot.server` |
+| Restart the server | `launchctl kickstart -k gui/$(id -u)/com.elliscode.kalshi-bot.server` (the service is named after the folder; `install-autostart.sh` prints it) |
 | Stop autostart | `./scripts/install-autostart.sh --uninstall` |
 | Log out all dashboard sessions | `node src/cli.ts auth revoke-all` |
 | Back up the database | `mkdir -p backups && sqlite3 data/kalshi.db ".backup backups/kalshi-$(date +%F).db"` |
@@ -188,4 +188,145 @@ To update the code mid-experiment:
 
 Migrations run automatically on start. Re-run `install-autostart.sh` after upgrading Node, because the agent points at a specific Node binary.
 
-After day 30, daily runs stop on their own. The resolve job keeps settling any positions still open, so leave it running until `status` shows none open.
+There's no end date: it keeps predicting and trading every day until you stop it with `./scripts/install-autostart.sh --uninstall`. The only automatic stop is the bankroll falling below $1 (the smallest bet) with no positions left open. If you stop it, positions that are still open won't be settled by the bot, so check `status` first and stop once none are open.
+
+## Switching to live
+
+Do this only once the paper run has convinced you. Paper mode stays available: switching back is a config change.
+
+### 1. Demo key (fake money)
+
+1. Create a Kalshi **demo** account at `demo.kalshi.co`. Kalshi's help center has a step-by-step guide. Demo and production accounts and keys are separate.
+2. In the demo account's settings, create an API key. Choose Ed25519 if offered; RSA also works.
+3. Save the private key file outside the repo and lock it down:
+
+   ```sh
+   mkdir -p ~/.config/kalshi-bot
+   mv ~/Downloads/<downloaded key file> ~/.config/kalshi-bot/kalshi-demo.key
+   chmod 600 ~/.config/kalshi-bot/kalshi-demo.key
+   ```
+
+   The app refuses a key file that other users can read.
+4. Add to `.env`:
+
+   ```sh
+   KALSHI_API_KEY_ID=<the key id Kalshi shows>
+   KALSHI_PRIVATE_KEY_PATH=/Users/<you>/.config/kalshi-bot/kalshi-demo.key
+   ```
+
+5. Check the key. This is read-only and works while still in PAPER mode:
+
+   ```sh
+   node src/cli.ts live check
+   ```
+
+   It prints the demo balance and positions, and whether LIVE could start on the current database.
+
+### 2. Test orders by hand (demo)
+
+Pick a liquid demo market and place one YES and one NO contract. `--price` is the price of the side you're buying:
+
+```sh
+node src/cli.ts live order-test --ticker <TICKER> --side yes --count 1 --price 0.55
+node src/cli.ts live order-test --ticker <TICKER> --side no --count 1 --price 0.50
+```
+
+For the NO order, check the output says the fill is `NO` and `Position now: ... NO`. Kalshi's current order format expresses NO as selling YES, so this is the step that proves the bot's NO orders do what it thinks. If anything says `WARNING`, stop and investigate before going further.
+
+### 3. Run LIVE on demo for a few days
+
+The paper experiment keeps its database (`data/kalshi.db`). LIVE gets its own.
+
+1. In `config.json`:
+
+   ```json
+   "mode": "LIVE",
+   "dbPath": "data/kalshi-live-demo.db",
+   "kalshi": { "environment": "demo" }
+   ```
+
+2. In `.env`: `KALSHI_LIVE_TRADING=enabled`
+3. Restart: `launchctl kickstart -k gui/$(id -u)/com.elliscode.kalshi-bot.server`. The log line `Listening on ... [LIVE · DEMO]` confirms the mode, and the dashboard badge changes.
+4. Each day, check `node src/cli.ts live status`. Reconciliation should say OK. A mismatch pauses trading with the reason; fix it on Kalshi, then `node src/cli.ts live resume`.
+
+### 4. Production (real money)
+
+1. Create an API key on your **production** Kalshi account. Deposit the amount you're prepared to lose. The bot sizes bets from its own $10 experiment ledger, not from the account, so extra money in the account is never bet.
+2. Save it as `~/.config/kalshi-bot/kalshi-prod.key`, `chmod 600`, and point `.env` at it:
+
+   ```sh
+   KALSHI_API_KEY_ID=<production key id>
+   KALSHI_PRIVATE_KEY_PATH=/Users/<you>/.config/kalshi-bot/kalshi-prod.key
+   KALSHI_PRODUCTION=yes-real-money
+   ```
+
+3. In `config.json`: `"dbPath": "data/kalshi-live.db"` and `"kalshi": { "environment": "production" }`.
+4. Run `node src/cli.ts live check`, then restart. The dashboard badge turns red: **LIVE · REAL MONEY**.
+
+**To stop trading immediately:** `node src/cli.ts live pause "reason"`. To go back to paper, set `"mode": "PAPER"` and `"dbPath": "data/kalshi.db"`, then restart.
+
+## Paper and live side by side
+
+You can keep the paper instance running and add a live one next to it. Each instance is its own folder, with its own config, secrets, database, port, hostname and background service. The service is named after the folder.
+
+| | Paper (existing) | Live (new) |
+|---|---|---|
+| Folder | `~/git/kalshi-bot` | `~/git/kalshi-bot-live` |
+| Service | `com.elliscode.kalshi-bot.server` | `com.elliscode.kalshi-bot-live.server` |
+| `mode` | `PAPER` | `LIVE` |
+| `port` | `8090` | `8091` |
+| `publicHost` | `paper.kalshi.elliscode.com` | `kalshi.elliscode.com` |
+| `dbPath` | `data/kalshi.db` | `data/kalshi-live-demo.db`, later `data/kalshi-live.db` |
+| `schedule.dailyRun` | `0 10 * * *` | `15 10 * * *` (staggered, so the two don't hit Kalshi's rate limit together) |
+
+Leave the paper instance exactly as it is. For the live one:
+
+1. **Clone and install:**
+
+   ```sh
+   cd ~/git
+   git clone <this repo's URL> kalshi-bot-live
+   cd kalshi-bot-live
+   nvm use && npm ci
+   ```
+
+2. **Secrets:** copy the paper instance's `.env` (it has the OpenAI key), then add the Kalshi lines from "Switching to live" above:
+
+   ```sh
+   cp ../kalshi-bot/.env .env && chmod 600 .env
+   ```
+
+3. **Config:** copy the paper instance's `config.json`, then change these settings:
+
+   ```json
+   "mode": "LIVE",
+   "port": 8091,
+   "publicHost": "kalshi.elliscode.com",
+   "dbPath": "data/kalshi-live-demo.db",
+   "kalshi": { "environment": "demo" },
+   "schedule": { "enabled": true, "dailyRun": "15 10 * * *", "resolve": "*/15 * * * *", "snapshot": "5 * * * *" }
+   ```
+
+4. **DNS:** add a second CNAME, `kalshi` → `android.elliscode.com`.
+5. **Caddy:** add a second block to the existing Caddyfile, then `caddy validate` and `caddy reload` as in step 7. Don't use `--with-caddy` for either instance: one Caddy serves both.
+
+   ```caddyfile
+   kalshi.elliscode.com {
+   	reverse_proxy 127.0.0.1:8091
+   }
+   ```
+
+6. **Check and test on demo:** run `node src/cli.ts live check`, then do the YES and NO `order-test`s from "Switching to live", all from inside `~/git/kalshi-bot-live`.
+7. **Start it:** run `./scripts/install-autostart.sh` from `~/git/kalshi-bot-live`. It installs `com.elliscode.kalshi-bot-live.server` and leaves the paper service alone.
+
+Each dashboard has its own login: open `https://paper.kalshi.elliscode.com` for paper and `https://kalshi.elliscode.com` for live. Each instance prints its login codes in its own `logs/server.log`.
+
+**Commands apply to the folder you run them in.** `node src/cli.ts status` in `~/git/kalshi-bot-live` shows the live instance. Restarts use the folder's service name:
+
+```sh
+launchctl kickstart -k gui/$(id -u)/com.elliscode.kalshi-bot-live.server
+```
+
+**To update the code,** run `git pull && npm ci` in **both** folders, then restart both services.
+
+**Only one LIVE instance per Kalshi account.** Reconciliation pauses trading when it sees a position it didn't open, so two live instances on one account would keep pausing each other. Paper instances have no such limit.

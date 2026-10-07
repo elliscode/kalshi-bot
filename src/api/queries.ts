@@ -3,6 +3,9 @@ import type { Config } from '../config/config.ts';
 import type { DB } from '../db/db.ts';
 import { isDailyRunInProgress } from '../jobs/dailyRun.ts';
 import { dollarsToTicks } from '../money.ts';
+import { lastReconcile } from '../jobs/reconcileJob.ts';
+import { pauseState } from '../live/killSwitch.ts';
+import { modeLabel } from '../live/mode.ts';
 import { currentBalance, experimentDay, getExperiment } from '../paper/bankroll.ts';
 import { openTrades } from '../paper/trades.ts';
 import { tierFor } from '../strategy/sizing.ts';
@@ -19,7 +22,16 @@ export function summary(db: DB, cfg: Config) {
   const tier = tierFor(balance);
   const lastRun = db.prepare(`SELECT run_id, dry_run, started_at, finished_at, status, decision, decision_reason, trade_id,
       counts_json, estimated_cost_usd FROM strategy_runs ORDER BY started_at DESC LIMIT 1`).get() ?? null;
+  // The database's own mode wins over config (they must match to run anyway).
+  const mode = exp?.mode ?? cfg.mode;
+  const label = exp
+    ? (exp.mode === 'LIVE' ? (exp.kalshi_environment === 'production' ? 'LIVE · REAL MONEY' : 'LIVE · DEMO') : 'PAPER')
+    : modeLabel(cfg);
   return {
+    mode,
+    modeLabel: label,
+    pause: pauseState(db),
+    reconcile: mode === 'LIVE' ? lastReconcile(db) : null,
     experiment: exp && {
       ...exp,
       day: experimentDay(exp, new Date(), cfg.timezone),

@@ -1,6 +1,6 @@
 # kalshi-bot: AI Kalshi paper trader
 
-A 30-day **paper-trading** experiment. Each day it:
+A **paper-trading** experiment with no fixed end date. Each day it:
 
 1. Pulls articles from any configured RSS/Atom feeds.
 2. Has an LLM write a 3-line summary of each article.
@@ -11,7 +11,7 @@ A 30-day **paper-trading** experiment. Each day it:
 
 Everything is recorded so the experiment can be analyzed and reproduced later.
 
-**Paper only.** No Kalshi account or credentials are used, and there is no live trading code. See [docs/PROPOSAL.md](docs/PROPOSAL.md) for the brief and [docs/2026-10-06-plan.md](docs/2026-10-06-plan.md) for the implementation plan.
+**Paper by default.** In PAPER mode (the default) no Kalshi account or credentials are used: trades are simulated from real market prices. LIVE mode places real Kalshi orders and is off unless several deliberate switches are set; see [Live mode](#live-mode). See [docs/PROPOSAL.md](docs/PROPOSAL.md) for the brief, and [docs/2026-10-06-plan.md](docs/2026-10-06-plan.md) and [docs/2026-10-06-live-trading-plan.md](docs/2026-10-06-live-trading-plan.md) for the implementation plans.
 
 ## Setup
 
@@ -85,16 +85,50 @@ The resolve job runs every 15 minutes. It settles the trade and records the outc
 
 ## Dashboard and deployment
 
-- `serve` listens on `127.0.0.1:8090`. Caddy serves it at `https://kalshi.elliscode.com` (see `Caddyfile`).
+- `serve` listens on `127.0.0.1:8090`. Caddy serves the paper instance at `https://paper.kalshi.elliscode.com`; a live instance runs separately at `https://kalshi.elliscode.com` on port 8091 (see `Caddyfile` and [docs/INITIAL_SETUP.md](docs/INITIAL_SETUP.md#paper-and-live-side-by-side)).
 - **Login:** the same pattern as android.elliscode.com. Each login page load from the home network prints an 8-digit code in the server log. Codes are only issued and accepted from home, with 2 attempts per hour. A session lasts 4 months and works from anywhere.
 - **`/feed.xml`:** the paper-trade RSS feed for friends. Every item is labelled `PAPER TRADE — NOT A REAL KALSHI ORDER`. Set `TRADE_FEED_KEY` in `.env` to require `?key=`.
 
 **One-time setup (you):**
-- A DNS A record for `kalshi.elliscode.com` pointing at the home IP.
+- DNS records for `paper.kalshi.elliscode.com` (and `kalshi.elliscode.com` for live) pointing at the home IP.
 - TCP 443 forwarded to this Mac.
-- Caddy: if android-on-kaios's Caddy already runs on this Mac, add the `kalshi.elliscode.com` block to that Caddyfile and reload it.
+- Caddy: if android-on-kaios's Caddy already runs on this Mac, add the blocks from this repo's `Caddyfile` to that Caddyfile and reload it.
 
 **Autostart:** `./scripts/install-autostart.sh` installs a launchd agent that runs the server using the nvm Node from `.nvmrc`. Add `--with-caddy` to also run this repo's Caddyfile. Logs, including login codes, go to `logs/server.log`.
+
+## Live mode
+
+PAPER and LIVE share everything up to the trade decision: news, predictions, ranking and the tier bet size. Only execution differs.
+
+**Turning it on takes all of these.** If any is missing, the app refuses to start; it never falls back to paper quietly.
+
+| Where | Setting |
+|---|---|
+| `config.json` | `"mode": "LIVE"` |
+| `.env` | `KALSHI_LIVE_TRADING=enabled` |
+| `.env` | `KALSHI_API_KEY_ID` and `KALSHI_PRIVATE_KEY_PATH` (an Ed25519 or RSA key file outside the repo, `chmod 600`) |
+| `config.json` | a `dbPath` for a fresh database. PAPER and LIVE never share one, and neither do demo and production |
+| `config.json` + `.env` | for real money: `"kalshi": { "environment": "production" }` **and** `KALSHI_PRODUCTION=yes-real-money`. The default environment is Kalshi's demo exchange (fake money) |
+
+**How a live trade works:**
+- **Sizing:** the bet is the same tier rule as paper, sized from the experiment's own ledger (the starting $10 plus or minus results), never the whole Kalshi account. It is re-checked independently just before the order.
+- **The order:** an immediate-or-cancel limit order at the worst price the EV calculation accepted. Kalshi's V2 orders use a single YES book, so YES is a `bid` and NO is an `ask` at 1 − the NO price. Whatever doesn't fill immediately is cancelled.
+- **What's recorded:** the actual fill (contracts, prices and Kalshi's fees). The modelled price and fee are kept alongside for comparison. Settlement uses Kalshi's real payout.
+- **Retries:** order requests are never retried. If an order's outcome is unknown (timeout, network error), the bot looks it up through fills; if it still can't tell, it pauses trading.
+- **Reconciliation:** after every resolve, the bot checks the Kalshi account against the books: cash must cover the ledger, and positions must match. Any mismatch pauses trading. Extra cash in the account is fine.
+
+**Kill switch:** `node src/cli.ts live pause [reason]` / `live resume`. While paused, the bot still predicts and settles but opens nothing new. The dashboard shows a red banner.
+
+**Commands:**
+
+```sh
+node src/cli.ts live check        # validates the key and prints balance and positions; never trades
+node src/cli.ts live status       # kill switch and last reconciliation
+node src/cli.ts live reconcile
+node src/cli.ts live order-test --ticker T --side no --count 1 --price 0.40   # demo only, by hand
+```
+
+Rollout: demo first, including a manual YES and NO `order-test`, then a few days of LIVE on demo, then production. See [docs/INITIAL_SETUP.md](docs/INITIAL_SETUP.md#switching-to-live).
 
 ## Tests
 

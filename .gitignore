@@ -7,3 +7,7 @@ logs/
 *.db-journal
 *.db-wal
 *.db-shm
+
+# Kalshi private keys
+*.pem
+*.key

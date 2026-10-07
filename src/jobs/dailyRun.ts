@@ -17,9 +17,11 @@ import type { FeedIngestor } from '../news/FeedIngestor.ts';
 import { ingestFeeds, recentArticles } from '../news/ingest.ts';
 import { summarizeRecent } from '../news/summarize.ts';
 import {
-  currentBalance, ensureExperiment, experimentDay, getExperiment, snapshotBankroll, stopExperiment,
+  BUST_REASON, currentBalance, ensureExperiment, experimentDay, getExperiment, isBust, snapshotBankroll, stopExperiment,
 } from '../paper/bankroll.ts';
-import type { ExecutionService } from '../paper/ExecutionService.ts';
+import type { ExecutionService } from '../execution/ExecutionService.ts';
+import { pauseState } from '../live/killSwitch.ts';
+import { modeLabel } from '../live/mode.ts';
 import { openTrades, tradesOpenedOn } from '../paper/trades.ts';
 import { askLevels, bestPosition, fillWithinBudget, marketProbability, positionFromFills, type Position } from '../strategy/ev.ts';
 import { ineligibleReason } from '../strategy/eligibility.ts';
@@ -101,28 +103,23 @@ async function runDailyInner(deps: DailyRunDeps): Promise<DailyRunResult> {
   // it sizes bets from the configured starting bankroll.
   const exp = deps.dryRun ? getExperiment(db) : ensureExperiment(db, cfg, startedAt);
   const day = exp ? experimentDay(exp, startedAt, cfg.timezone) : 1;
-  const durationDays = exp?.duration_days ?? cfg.experiment.durationDays;
   const bankroll = () => (exp ? currentBalance(db) : dollarsToTicks(cfg.experiment.startingBankrollDollars));
   const runId = nextRunId(db, localDate(startedAt, cfg.timezone));
   const skip = (reason: string): DailyRunResult => {
-    db.prepare(`INSERT INTO strategy_runs (run_id, dry_run, started_at, finished_at, status, decision, decision_reason, log)
-      VALUES (?, ?, ?, ?, 'skipped', 'NO TRADE', ?, ?)`).run(runId, deps.dryRun ? 1 : 0, nowIso(startedAt), nowIso(clock()), reason, 'RUN ' + runId + '\n' + reason);
+    db.prepare(`INSERT INTO strategy_runs (run_id, mode, dry_run, started_at, finished_at, status, decision, decision_reason, log)
+      VALUES (?, ?, ?, ?, ?, 'skipped', 'NO TRADE', ?, ?)`).run(runId, deps.executor.mode, deps.dryRun ? 1 : 0, nowIso(startedAt), nowIso(clock()), reason, 'RUN ' + runId + '\n' + reason);
     log.line('RUN ' + runId + ': ' + reason);
     return { runId, status: 'skipped', decision: 'NO TRADE', decisionReason: reason, tradeId: null };
   };
   if (exp?.stopped_at) return skip('Experiment stopped: ' + exp.stop_reason);
-  if (exp && day > exp.duration_days) {
-    stopExperiment(db, exp.duration_days + '-day experiment complete', startedAt);
-    return skip('Experiment complete (day ' + day + ' of ' + exp.duration_days + ')');
-  }
-  if (exp && currentBalance(db) <= 0 && openTrades(db).length === 0) {
-    stopExperiment(db, 'bankroll reached $0', startedAt);
-    return skip('Bankroll is $0: experiment stopped');
+  if (exp && isBust(db)) {
+    stopExperiment(db, BUST_REASON, startedAt);
+    return skip('Bankroll is below $1 with no open positions: experiment stopped');
   }
 
-  db.prepare(`INSERT INTO strategy_runs (run_id, dry_run, started_at, status) VALUES (?, ?, ?, 'running')`)
-    .run(runId, deps.dryRun ? 1 : 0, nowIso(startedAt));
-  log.line('RUN ' + runId + (deps.dryRun ? ' (DRY RUN)' : '') + '  day ' + day + ' of ' + durationDays + (exp ? '' : ' (experiment not started yet)'));
+  db.prepare(`INSERT INTO strategy_runs (run_id, mode, dry_run, started_at, status) VALUES (?, ?, ?, ?, 'running')`)
+    .run(runId, deps.executor.mode, deps.dryRun ? 1 : 0, nowIso(startedAt));
+  log.line('RUN ' + runId + '  [' + modeLabel(cfg) + ']' + (deps.dryRun ? ' (DRY RUN)' : '') + '  day ' + day + (exp ? '' : ' (experiment not started yet)'));
 
   const counts: Record<string, number> = {};
   let decision = 'NO TRADE';
@@ -410,6 +407,11 @@ async function runDailyInner(deps: DailyRunDeps): Promise<DailyRunResult> {
       log.line('  NO TRADE — ALREADY TRADED TODAY (#' + today[0].id + ' ' + today[0].ticker + ')');
       return { decision: 'NO TRADE', reason: 'ALREADY TRADED TODAY: ' + today[0].ticker, tradeId: null };
     }
+    const pause = pauseState(db);
+    if (pause.paused) {
+      log.line('  NO TRADE — TRADING PAUSED (' + pause.reason + ')');
+      return { decision: 'NO TRADE', reason: 'TRADING PAUSED: ' + pause.reason, tradeId: null };
+    }
     if (tier.bet <= 0) {
       log.line('  NO TRADE — no cash available');
       return { decision: 'NO TRADE', reason: 'no cash available', tradeId: null };
@@ -425,6 +427,7 @@ async function runDailyInner(deps: DailyRunDeps): Promise<DailyRunResult> {
       return { decision: 'NO TRADE', reason: 'every qualifying market already has an open position', tradeId: null };
     }
 
+    let lastFailure: string | null = null;
     for (const c of fresh.slice(0, FILL_ATTEMPTS)) {
       const book = await kalshi.getOrderbook(c.market.ticker);
       const direction = c.position!.direction;
@@ -444,13 +447,14 @@ async function runDailyInner(deps: DailyRunDeps): Promise<DailyRunResult> {
       log.line('  Fill: ' + pos.contracts + ' @ ' + formatDollars(pos.avgPrice) + ' = ' + formatDollars(pos.cost) + ' + fee ' + formatDollars(pos.fee));
       log.line('  Bet: ' + formatDollars(tier.bet) + ' tier, EV ' + formatDollars(pos.ev) + ' (' + (pos.evPerDollar * 100).toFixed(1) + '% per $)');
       if (deps.dryRun) {
-        log.line('  DRY RUN — no paper trade recorded');
+        log.line('  DRY RUN — no trade recorded' + (deps.executor.mode === 'LIVE' ? ', no order placed' : ''));
         return { decision: 'NO TRADE', reason: 'DRY RUN — would trade ' + direction + ' ' + c.market.ticker, tradeId: null };
       }
-      const id = deps.executor.open({
+      const opened = await deps.executor.open({
         runId, ticker: c.market.ticker, eventTicker: c.market.eventTicker, marketQuestion: question,
         closeTime: c.market.closeTime, expectedResolutionAt: c.market.expectedExpirationTime ?? c.market.closeTime,
         direction, contracts: pos.contracts, contractPrice: pos.avgPrice, cost: pos.cost, estimatedFees: pos.fee,
+        limitPrice: Math.max(...pos.fills.map((f) => f.price)),
         betAmount: tier.bet, marketProbability: c.marketProbability, modelProbability: c.prediction.modelProbability,
         probabilityEdgePts: c.edgePts, modelConfidence: c.prediction.confidence, estimatedGrossPayout: pos.payout,
         estimatedNetProfit: pos.payout - pos.cost - pos.fee, expectedValue: pos.ev, reasoning: c.prediction.reasoning,
@@ -458,11 +462,24 @@ async function runDailyInner(deps: DailyRunDeps): Promise<DailyRunResult> {
         modelProvider: pm.provider, modelName: pm.model, promptVersion: pm.predictionPromptVersion,
         predictionId: c.predictionId, snapshotId: c.snapshotId, orderbookJson: JSON.stringify(book.raw),
       }, clock());
-      log.line('  PAPER TRADE #' + id + ' recorded');
-      return { decision: 'TRADE', reason: direction + ' ' + c.market.ticker, tradeId: id };
+      if (opened.tradeId === null) {
+        log.line('  ' + deps.executor.mode + ' order not opened: ' + opened.reason);
+        lastFailure = opened.reason;
+        if (opened.tryNext) continue;
+        return { decision: 'NO TRADE', reason: opened.reason, tradeId: null };
+      }
+      const t = db.prepare('SELECT contracts, contract_price, cost, estimated_fees FROM paper_trades WHERE id = ?').get(opened.tradeId) as
+        { contracts: number; contract_price: number; cost: number; estimated_fees: number };
+      if (deps.executor.mode === 'LIVE') {
+        log.line('  Filled on Kalshi: ' + t.contracts + ' @ ' + formatDollars(t.contract_price) + ' = ' + formatDollars(t.cost) +
+          ' + fee ' + formatDollars(t.estimated_fees) + (t.contracts < pos.contracts ? ' (partial)' : ''));
+      }
+      log.line('  ' + deps.executor.mode + ' TRADE #' + opened.tradeId + ' recorded');
+      return { decision: 'TRADE', reason: direction + ' ' + c.market.ticker, tradeId: opened.tradeId };
     }
-    log.line('  NO TRADE — edge disappeared at fill time');
-    return { decision: 'NO TRADE', reason: 'edge disappeared at fill time', tradeId: null };
+    const reason = lastFailure ?? 'edge disappeared at fill time';
+    log.line('  NO TRADE — ' + reason);
+    return { decision: 'NO TRADE', reason, tradeId: null };
   }
 }
 

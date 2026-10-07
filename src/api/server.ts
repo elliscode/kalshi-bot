@@ -8,6 +8,7 @@ import { createAuth, type Auth } from '../auth/auth.ts';
 import { ROOT, secrets, type Config } from '../config/config.ts';
 import type { DB } from '../db/db.ts';
 import { startScheduler } from '../jobs/scheduler.ts';
+import type { Runtime } from '../runtime.ts';
 import { tradeFeedXml } from '../rss/tradeFeed.ts';
 import * as q from './queries.ts';
 
@@ -89,14 +90,14 @@ export function createApp(db: DB, cfg: Config, auth: Auth): express.Express {
   return app;
 }
 
-export async function startServer(db: DB, cfg: Config): Promise<void> {
+export async function startServer(db: DB, cfg: Config, rt: Runtime): Promise<void> {
   const auth = createAuth(db, cfg);
   const app = createApp(db, cfg, auth);
-  if (cfg.schedule.enabled) startScheduler(db, cfg);
+  if (cfg.schedule.enabled) startScheduler(db, cfg, rt);
   else console.log('[scheduler] disabled in config');
   await new Promise<void>((resolve) => {
     app.listen(cfg.port, cfg.host, () => {
-      console.log('Listening on http://' + cfg.host + ':' + cfg.port + ' (public: https://' + cfg.publicHost + ')');
+      console.log('Listening on http://' + cfg.host + ':' + cfg.port + ' (public: https://' + cfg.publicHost + ') [' + rt.label + ']');
       resolve();
     });
   });

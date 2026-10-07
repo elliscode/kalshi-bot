@@ -1,13 +1,21 @@
-# Caddy: HTTPS for the dashboard at kalshi.elliscode.com, proxying to the Node server on
-# 127.0.0.1:8090 (config.json "port"). Caddy gets and renews the Let's Encrypt certificate itself.
-# It passes the real client IP in X-Forwarded-For, which the login's home-network check relies on.
+# Caddy: HTTPS for the dashboards, proxying to the Node servers on 127.0.0.1. Caddy gets and renews
+# a Let's Encrypt certificate for each hostname itself. It passes the real client IP in
+# X-Forwarded-For, which the login's home-network check relies on.
 #
-# Needs: a DNS A record for kalshi.elliscode.com pointing at the home public IP, and router TCP 443
-# forwarded to this Mac (already the case if android.elliscode.com is served from this Mac).
+#   paper.kalshi.elliscode.com -> paper instance (~/git/kalshi-bot, "port": 8090)
+#   kalshi.elliscode.com       -> live instance  (~/git/kalshi-bot-live, "port": 8091)
 #
-# If android-on-kaios's Caddy already runs on this Mac, paste the block below into that Caddyfile
-# and reload it (caddy reload --config <that Caddyfile>) instead of running a second Caddy.
+# Needs: DNS records for both names pointing at the home public IP, and router TCP 443 forwarded
+# to this Mac (already the case if android.elliscode.com is served from this Mac).
+#
+# If android-on-kaios's Caddy already runs on this Mac, paste these blocks into that Caddyfile and
+# reload it (caddy reload --config <that Caddyfile>) instead of running a second Caddy. Drop the
+# live block until the live instance exists.
+
+paper.kalshi.elliscode.com {
+	reverse_proxy 127.0.0.1:8090
+}
 
 kalshi.elliscode.com {
-	reverse_proxy 127.0.0.1:8090
+	reverse_proxy 127.0.0.1:8091
 }

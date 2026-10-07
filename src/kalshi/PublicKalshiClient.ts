@@ -3,6 +3,7 @@
 import { parseDollars, parseFp } from '../money.ts';
 import { sleep } from '../time.ts';
 import type { KalshiClient } from './KalshiClient.ts';
+import { Throttle } from './throttle.ts';
 import type {
   EventInfo, Level, Market, MarketResult, Orderbook, RawEvent, RawMarket, RawSeries, SeriesInfo,
 } from './types.ts';
@@ -59,25 +60,17 @@ function levels(raw: unknown): Level[] {
 
 export class PublicKalshiClient implements KalshiClient {
   private readonly baseUrl: string;
-  private readonly minIntervalMs: number;
-  private nextSlot = 0;
+  private readonly throttle: Throttle;
 
   constructor(baseUrl: string, minIntervalMs: number) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
-    this.minIntervalMs = minIntervalMs;
-  }
-
-  private async throttle(): Promise<void> {
-    const now = Date.now();
-    const wait = this.nextSlot - now;
-    this.nextSlot = Math.max(now, this.nextSlot) + this.minIntervalMs;
-    if (wait > 0) await sleep(wait);
+    this.throttle = new Throttle(minIntervalMs);
   }
 
   private async get<T>(pathAndQuery: string): Promise<T> {
     const url = this.baseUrl + pathAndQuery;
     for (let attempt = 0; ; attempt++) {
-      await this.throttle();
+      await this.throttle.wait();
       let res: Response;
       try {
         res = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(30000) });

@@ -2,10 +2,11 @@
 // money moves through new ledger entries.
 import type { DB } from '../db/db.ts';
 import { nowIso } from '../db/db.ts';
+import type { Settlement as KalshiSettlement } from '../kalshi/TradingClient.ts';
 import type { MarketResult } from '../kalshi/types.ts';
 import { TICKS_PER_DOLLAR } from '../money.ts';
-import { currentBalance, postTransaction, stopExperiment } from './bankroll.ts';
-import { openTrades, type PaperTradeRow } from './trades.ts';
+import { BUST_REASON, isBust, postTransaction, stopExperiment } from './bankroll.ts';
+import type { PaperTradeRow } from './trades.ts';
 
 export type Settlement =
   | { kind: 'pending' }
@@ -38,8 +39,21 @@ export function settleTrade(db: DB, trade: PaperTradeRow, r: MarketResult, now: 
         WHERE id = ? AND status = 'open'`).run(s.status, r.result, s.settlementValue, s.payout, s.pnl, nowIso(now), trade.id);
       if (s.payout > 0) postTransaction(db, { tradeId: trade.id, kind: 'payout', amount: s.payout, note: 'settled ' + r.result }, now);
     }
-    // Out of money only once nothing is still open that could pay out.
-    if (currentBalance(db) <= 0 && openTrades(db).length === 0) stopExperiment(db, 'bankroll reached $0', now);
+    if (isBust(db)) stopExperiment(db, BUST_REASON, now);
   })();
   return s;
+}
+
+// LIVE: settles from Kalshi's own settlement record, so payout and fees are the real amounts.
+export function settleLiveTrade(db: DB, trade: PaperTradeRow, s: KalshiSettlement, now: Date = new Date()): { status: 'won' | 'lost'; pnl: number } {
+  const pnl = s.revenue - s.fee - trade.cost - trade.estimated_fees;
+  const status = s.revenue > 0 ? 'won' : 'lost';
+  db.transaction(() => {
+    db.prepare(`UPDATE paper_trades SET status = ?, result = ?, settlement_value = ?, payout = ?, actual_pnl = ?, resolved_at = ?
+      WHERE id = ? AND status = 'open'`).run(status, s.marketResult, s.value, s.revenue, pnl, nowIso(now), trade.id);
+    if (s.revenue > 0) postTransaction(db, { tradeId: trade.id, kind: 'payout', amount: s.revenue, note: 'Kalshi settlement ' + s.marketResult }, now);
+    if (s.fee > 0) postTransaction(db, { tradeId: trade.id, kind: 'fee', amount: -s.fee, note: 'Kalshi settlement fee' }, now);
+    if (isBust(db)) stopExperiment(db, BUST_REASON, now);
+  })();
+  return { status, pnl };
 }

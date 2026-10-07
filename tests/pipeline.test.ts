@@ -4,7 +4,7 @@ import { runDaily, type DailyRunDeps } from '../src/jobs/dailyRun.ts';
 import { runResolve } from '../src/jobs/resolveJob.ts';
 import { FakeModel, type FakeOptions } from '../src/models/providers/fake.ts';
 import { currentBalance } from '../src/paper/bankroll.ts';
-import { PaperExecutionService } from '../src/paper/ExecutionService.ts';
+import { PaperExecutionService } from '../src/execution/PaperExecutionService.ts';
 import { openTrades } from '../src/paper/trades.ts';
 
 const openTrade = (db: DailyRunDeps['db']) => openTrades(db)[0] ?? null;
@@ -134,18 +134,22 @@ test('resolve job settles the trade and records results for calibration', async 
   d.db.prepare("UPDATE markets SET close_time = '2000-01-01T00:00:00Z'").run();
   k.results.set('KXTEST-1', { status: 'finalized', result: 'yes', settlement_value_dollars: '1.0000' });
   k.results.set('KXTEST-2', { status: 'finalized', result: 'no', settlement_value_dollars: '0.0000' });
-  const s = await runResolve(d.db, d.cfg, k, () => {});
+  const s = await runResolve(d.db, d.cfg, k, { log: () => {} });
   assert.equal(s.resultsRecorded, 2);
   assert.match(s.tradesSettled.join(), /won/);
   assert.equal(openTrade(d.db), null);
   assert.ok(currentBalance(d.db) > 100000);
 });
 
-test('experiment past its last day stops', async () => {
-  const d = deps(new FakeKalshi([rawMarket()]), edge());
+test('no end date: still trading on day 45', async () => {
+  const k = new FakeKalshi([rawMarket()]);
+  const d = deps(k, edge());
   const t0 = Date.now();
   await runDaily({ ...d, now: () => new Date(t0) });
-  const r = await runDaily({ ...d, now: () => new Date(t0 + 31 * 86400000) });
-  assert.equal(r.status, 'skipped');
-  assert.match(r.decisionReason, /complete/);
+  const later = t0 + 44 * 86400000;
+  k.markets = [rawMarket({ ticker: 'KXTEST-9', close_time: new Date(later + 6 * 3600000).toISOString() })];
+  const r = await runDaily({ ...d, now: () => new Date(later) });
+  assert.equal(r.status, 'ok');
+  assert.equal(r.decision, 'TRADE');
+  assert.equal((d.db.prepare('SELECT stopped_at FROM experiment').get() as { stopped_at: string | null }).stopped_at, null);
 });

@@ -335,7 +335,11 @@ Initial experiment duration:
 30 days
 ```
 
+Decision (2026-10-06): the 30 days is how long the paper run will be watched before deciding whether to switch to live trading, not a limit built into the bot. The bot has no end date in either mode and keeps running until stopped by hand.
+
 If bankroll reaches $0, the experiment stops.
+
+Decision (2026-10-06): the stop is a bankroll **below $1** (the smallest bet), counted only once no open position is left that could still pay out.
 
 Do not add money automatically.
 
@@ -522,7 +526,7 @@ Main chart:
 X axis = day/time  
 Y axis = dollars
 
-If bankroll reaches $0, the experiment stops and the chart ends there.
+If bankroll falls below $1, the experiment stops and the chart ends there.
 
 Also show trade markers if practical.
 
@@ -884,6 +888,12 @@ LiveExecutionService
 ```
 
 The user intends any eventual real-money experiment to begin with only **$10**, with no automatic additional funding.
+
+Decision (2026-10-06): LIVE mode is implemented (see docs/2026-10-06-live-trading-plan.md and the README's "Live mode" section).
+- PAPER stays the default.
+- LIVE needs `"mode": "LIVE"`, `KALSHI_LIVE_TRADING=enabled`, a Kalshi key, and its own database. Production also needs `KALSHI_PRODUCTION=yes-real-money`.
+- Bets use the same tier rule, sized from the experiment ledger rather than the Kalshi account.
+- Rollout goes through Kalshi's demo exchange first.
 
 ---
 

@@ -2,19 +2,22 @@
 import { parseArgs } from 'node:util';
 import { loadConfig } from './config/config.ts';
 import { migrate, openDb, openMigratedDb, type DB } from './db/db.ts';
-import { PublicKalshiClient } from './kalshi/PublicKalshiClient.ts';
 import { dollarsToTicks, formatDollars } from './money.ts';
 import { newsModelFromConfig, predictionModelFromConfig } from './models/factory.ts';
 import { FakeModel } from './models/providers/fake.ts';
 import { addFeed, listFeeds, setFeedEnabled } from './news/feeds.ts';
 import { RssFeedIngestor } from './news/RssFeedIngestor.ts';
 import { currentBalance, experimentDay, getExperiment } from './paper/bankroll.ts';
-import { PaperExecutionService } from './paper/ExecutionService.ts';
 import { openTrades } from './paper/trades.ts';
 import { tierFor } from './strategy/sizing.ts';
 import { runDaily } from './jobs/dailyRun.ts';
 import { runResolve } from './jobs/resolveJob.ts';
 import { runSnapshot } from './jobs/snapshotJob.ts';
+import { runReconcile } from './jobs/reconcileJob.ts';
+import { pauseState } from './live/killSwitch.ts';
+import { modeLabel } from './live/mode.ts';
+import { LIVE_USAGE, liveCommand } from './liveCli.ts';
+import { createRuntime } from './runtime.ts';
 
 const USAGE = `Usage: node src/cli.ts <command> [options]
 
@@ -30,6 +33,10 @@ const USAGE = `Usage: node src/cli.ts <command> [options]
   snapshot                        Snapshot the open position's market
   serve                           Start the dashboard server and the scheduler
   auth revoke-all                 Log out every dashboard session
+${LIVE_USAGE}
+
+Mode: "mode" in config.json is PAPER (default) or LIVE. LIVE also needs KALSHI_LIVE_TRADING=enabled
+and a Kalshi key in .env, and its own database; production needs KALSHI_PRODUCTION=yes-real-money.
 
 Global: --db <path> uses a different database file (e.g. a scratch DB for dry runs).`;
 
@@ -44,6 +51,10 @@ async function main(): Promise<void> {
       'fake-models': { type: 'boolean' },
       'no-page-fetch': { type: 'boolean' },
       'max-events': { type: 'string' },
+      ticker: { type: 'string' },
+      side: { type: 'string' },
+      count: { type: 'string' },
+      price: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -53,7 +64,6 @@ async function main(): Promise<void> {
     return;
   }
   const cfg = loadConfig();
-  const kalshi = () => new PublicKalshiClient(cfg.kalshi.baseUrl, cfg.kalshi.minIntervalMs);
 
   if (cmd === 'migrate') {
     const db = openDb(values.db);
@@ -63,13 +73,18 @@ async function main(): Promise<void> {
   }
 
   const db: DB = openMigratedDb(values.db);
+  // Mode checks run here (refusing an unsafe LIVE start) for every command that trades or settles.
+  const runtime = () => createRuntime(db, cfg);
 
   switch (cmd) {
     case 'status': {
       const exp = getExperiment(db);
       const bal = exp ? currentBalance(db) : dollarsToTicks(cfg.experiment.startingBankrollDollars);
       const tier = tierFor(bal);
-      console.log(exp ? 'Experiment day ' + experimentDay(exp, new Date(), cfg.timezone) + ' of ' + exp.duration_days +
+      console.log('Mode: ' + (exp ? (exp.mode === 'LIVE' ? 'LIVE · ' + exp.kalshi_environment : 'PAPER') + ' (this database)' : modeLabel(cfg) + ' (config)'));
+      const pause = pauseState(db);
+      if (pause.paused) console.log('TRADING PAUSED: ' + pause.reason);
+      console.log(exp ? 'Experiment day ' + experimentDay(exp, new Date(), cfg.timezone) +
         (exp.stopped_at ? ' (stopped: ' + exp.stop_reason + ')' : '') : 'Experiment not started (starts on the first run).');
       console.log('Bankroll: ' + formatDollars(bal) + '   bet tier ' + formatDollars(tier.tierBet) + '   next tier at ' + formatDollars(tier.nextThreshold));
       const open = openTrades(db);
@@ -102,15 +117,16 @@ async function main(): Promise<void> {
       throw new Error('Unknown feeds command ' + sub);
     }
     case 'run': {
+      const rt = runtime();
       const fake = values['fake-models'] ? new FakeModel() : null;
       const result = await runDaily({
         db,
         cfg,
-        kalshi: kalshi(),
+        kalshi: rt.kalshi,
         ingestor: new RssFeedIngestor(),
         newsModel: fake ?? newsModelFromConfig(cfg),
         predictionModel: fake ?? predictionModelFromConfig(cfg),
-        executor: new PaperExecutionService(db),
+        executor: rt.executor,
         dryRun: values['dry-run'] ?? false,
         fetchPages: !values['no-page-fetch'],
         maxEvents: values['max-events'] ? Number(values['max-events']) : undefined,
@@ -120,18 +136,24 @@ async function main(): Promise<void> {
       return;
     }
     case 'resolve': {
-      const s = await runResolve(db, cfg, kalshi());
+      const rt = runtime();
+      const s = await runResolve(db, cfg, rt.kalshi, { trading: rt.trading });
       console.log('Checked ' + s.pendingChecked + ' markets, recorded ' + s.resultsRecorded + ' results' +
         (s.tradesSettled.length ? ', settled ' + s.tradesSettled.join('; ') : '') + '. Bankroll ' + formatDollars(currentBalance(db)));
+      if (rt.trading) await runReconcile(db, rt.trading);
       return;
     }
     case 'snapshot': {
-      console.log('Snapshotted ' + (await runSnapshot(db, kalshi())) + ' market(s).');
+      console.log('Snapshotted ' + (await runSnapshot(db, runtime().kalshi)) + ' market(s).');
       return;
     }
     case 'serve': {
       const { startServer } = await import('./api/server.ts');
-      await startServer(db, cfg);
+      await startServer(db, cfg, runtime());
+      return;
+    }
+    case 'live': {
+      await liveCommand(db, cfg, sub, positionals.slice(2), values);
       return;
     }
     case 'auth': {

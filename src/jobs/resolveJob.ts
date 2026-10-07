@@ -6,7 +6,8 @@ import type { KalshiClient } from '../kalshi/KalshiClient.ts';
 import { recordResult } from '../kalshi/store.ts';
 import { formatDollars } from '../money.ts';
 import { snapshotBankroll } from '../paper/bankroll.ts';
-import { settleTrade } from '../paper/resolution.ts';
+import type { KalshiTradingClient } from '../kalshi/TradingClient.ts';
+import { settleLiveTrade, settleTrade } from '../paper/resolution.ts';
 import { openTrades } from '../paper/trades.ts';
 
 const STALE_AFTER_MS = 48 * 3600 * 1000;
@@ -17,7 +18,16 @@ export interface ResolveSummary {
   pendingChecked: number;
 }
 
-export async function runResolve(db: DB, cfg: Config, kalshi: KalshiClient, log: (m: string) => void = console.log, now: Date = new Date()): Promise<ResolveSummary> {
+export interface ResolveOptions {
+  log?: (m: string) => void;
+  now?: Date;
+  // LIVE: settles live trades from Kalshi's settlement records (real payout and fees).
+  trading?: KalshiTradingClient | null;
+}
+
+export async function runResolve(db: DB, cfg: Config, kalshi: KalshiClient, opts: ResolveOptions = {}): Promise<ResolveSummary> {
+  const log = opts.log ?? console.log;
+  const now = opts.now ?? new Date();
   const summary: ResolveSummary = { tradesSettled: [], resultsRecorded: 0, pendingChecked: 0 };
 
   // Predicted markets whose close time has passed and that have no recorded result yet.
@@ -45,7 +55,20 @@ export async function runResolve(db: DB, cfg: Config, kalshi: KalshiClient, log:
   for (const trade of open) {
     const r = results.find((x) => x.ticker === trade.ticker);
     let settled = false;
-    if (r) {
+    if (trade.mode === 'LIVE') {
+      if (!opts.trading) {
+        log('[resolve] trade #' + trade.id + ' is LIVE but no Kalshi trading client is configured; skipping');
+        continue;
+      }
+      const s = (await opts.trading.getSettlements({ ticker: trade.ticker })).find((x) => x.ticker === trade.ticker);
+      if (s) {
+        settled = true;
+        const out = settleLiveTrade(db, trade, s, now);
+        summary.tradesSettled.push(trade.ticker + ' ' + out.status + ' ' + formatDollars(out.pnl));
+        log('[resolve] LIVE trade #' + trade.id + ' ' + trade.ticker + ' settled ' + s.marketResult + ': ' + out.status +
+          ', revenue ' + formatDollars(s.revenue) + ', P/L ' + formatDollars(out.pnl));
+      }
+    } else if (r) {
       const s = settleTrade(db, trade, r, now);
       if (s.kind === 'settled') {
         settled = true;

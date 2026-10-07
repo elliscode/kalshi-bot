@@ -22,6 +22,8 @@ const Pricing = z.object({
 });
 
 const ConfigSchema = z.object({
+  // PAPER simulates fills; LIVE places real orders (see src/live/mode.ts for the extra locks).
+  mode: z.enum(['PAPER', 'LIVE']),
   timezone: z.string(),
   port: z.number().int(),
   host: z.string(),
@@ -29,7 +31,6 @@ const ConfigSchema = z.object({
   dbPath: z.string(),
   experiment: z.object({
     startingBankrollDollars: z.number().positive(),
-    durationDays: z.number().int().positive(),
   }),
   models: z.object({
     summary: ModelRef,
@@ -72,7 +73,10 @@ const ConfigSchema = z.object({
     snapshot: z.string(),
   }),
   kalshi: z.object({
+    // Used by LIVE only: which Kalshi to trade on. PAPER always reads production market data.
+    environment: z.enum(['demo', 'production']),
     baseUrl: z.string(),
+    demoBaseUrl: z.string(),
     minIntervalMs: z.number().int().min(0),
   }),
   auth: z.object({
@@ -85,12 +89,13 @@ const ConfigSchema = z.object({
 export type Config = z.infer<typeof ConfigSchema>;
 
 export const DEFAULTS: Config = {
+  mode: 'PAPER',
   timezone: 'America/New_York',
   port: 8090,
   host: '127.0.0.1',
-  publicHost: 'kalshi.elliscode.com',
+  publicHost: 'paper.kalshi.elliscode.com', // live instance: kalshi.elliscode.com
   dbPath: 'data/kalshi.db',
-  experiment: { startingBankrollDollars: 10, durationDays: 30 },
+  experiment: { startingBankrollDollars: 10 },
   models: {
     summary: { provider: 'openai', model: 'gpt-6-luna' },
     prediction: { provider: 'openai', model: 'gpt-6-luna' },
@@ -114,7 +119,12 @@ export const DEFAULTS: Config = {
     resolve: '*/15 * * * *',
     snapshot: '5 * * * *',
   },
-  kalshi: { baseUrl: 'https://api.elections.kalshi.com/trade-api/v2', minIntervalMs: 200 },
+  kalshi: {
+    environment: 'demo',
+    baseUrl: 'https://api.elections.kalshi.com/trade-api/v2',
+    demoBaseUrl: 'https://external-api.demo.kalshi.co/trade-api/v2',
+    minIntervalMs: 200,
+  },
   auth: { loginMaxAttempts: 2, loginWindowMinutes: 60, sessionMonths: 4 },
 };
 
@@ -149,4 +159,25 @@ export const secrets = {
   get tradeFeedKey(): string | undefined {
     return process.env.TRADE_FEED_KEY || undefined;
   },
+  get kalshiKeyId(): string | undefined {
+    return process.env.KALSHI_API_KEY_ID || undefined;
+  },
+  get kalshiPrivateKeyPath(): string | undefined {
+    return process.env.KALSHI_PRIVATE_KEY_PATH || undefined;
+  },
+  // Second switch for LIVE, separate from config.json.
+  get liveTradingEnabled(): boolean {
+    return process.env.KALSHI_LIVE_TRADING === 'enabled';
+  },
+  // Extra switch required to trade on production (real money) rather than demo.
+  get productionConfirmed(): boolean {
+    return process.env.KALSHI_PRODUCTION === 'yes-real-money';
+  },
 };
+
+// Market data and trading base URL for this configuration. PAPER always uses production market
+// data (real prices); LIVE uses the environment it trades on, so demo orders match demo markets.
+export function kalshiBaseUrl(cfg: Config): string {
+  if (cfg.mode === 'LIVE' && cfg.kalshi.environment === 'demo') return cfg.kalshi.demoBaseUrl;
+  return cfg.kalshi.baseUrl;
+}

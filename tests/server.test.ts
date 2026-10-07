@@ -4,13 +4,13 @@ import { after, before, test } from 'node:test';
 import { createApp } from '../src/api/server.ts';
 import { createAuth, isPrivateIp } from '../src/auth/auth.ts';
 import { ensureExperiment } from '../src/paper/bankroll.ts';
-import { PaperExecutionService } from '../src/paper/ExecutionService.ts';
+import { PaperExecutionService } from '../src/execution/PaperExecutionService.ts';
 import { decision, testConfig, testDb } from './helpers.ts';
 
 const cfg = testConfig({ publicHost: 'invalid.invalid' });
 const db = testDb();
 ensureExperiment(db, cfg);
-new PaperExecutionService(db).open(decision());
+new PaperExecutionService(db).record(decision());
 const auth = createAuth(db, cfg);
 let base = '';
 let server: ReturnType<ReturnType<typeof createApp>['listen']>;

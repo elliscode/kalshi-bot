@@ -2,17 +2,18 @@
 import type { Config } from '../config/config.ts';
 import type { DB } from '../db/db.ts';
 import { nowIso } from '../db/db.ts';
-import { dollarsToTicks } from '../money.ts';
+import { dollarsToTicks, TICKS_PER_DOLLAR } from '../money.ts';
 import { daysBetween, localDate } from '../time.ts';
 
 export interface Experiment {
   id: number;
   started_at: string;
   start_date: string;
-  duration_days: number;
   starting_bankroll: number;
   stopped_at: string | null;
   stop_reason: string | null;
+  mode: 'PAPER' | 'LIVE';
+  kalshi_environment: string | null;
 }
 
 export type TxKind = 'start' | 'stake' | 'fee' | 'payout' | 'refund';
@@ -27,11 +28,22 @@ export function ensureExperiment(db: DB, cfg: Config, now: Date = new Date()): E
   if (existing) return existing;
   const start = dollarsToTicks(cfg.experiment.startingBankrollDollars);
   db.transaction(() => {
-    db.prepare(`INSERT INTO experiment (id, started_at, start_date, duration_days, starting_bankroll)
-      VALUES (1, ?, ?, ?, ?)`).run(nowIso(now), localDate(now, cfg.timezone), cfg.experiment.durationDays, start);
+    db.prepare(`INSERT INTO experiment (id, started_at, start_date, starting_bankroll, mode, kalshi_environment)
+      VALUES (1, ?, ?, ?, ?, ?)`).run(nowIso(now), localDate(now, cfg.timezone), start, cfg.mode,
+      cfg.mode === 'LIVE' ? cfg.kalshi.environment : null);
     postTransaction(db, { kind: 'start', amount: start, note: 'starting bankroll (fake money)' }, now);
   })();
   return getExperiment(db)!;
+}
+
+// The experiment stops when the bankroll is below $1 (the smallest bet) and no open position is
+// left that could still pay out.
+export const MIN_BANKROLL = TICKS_PER_DOLLAR;
+export const BUST_REASON = 'bankroll below $1';
+
+export function isBust(db: DB): boolean {
+  const open = db.prepare("SELECT COUNT(*) AS n FROM paper_trades WHERE status = 'open'").get() as { n: number };
+  return currentBalance(db) < MIN_BANKROLL && open.n === 0;
 }
 
 export function currentBalance(db: DB): number {

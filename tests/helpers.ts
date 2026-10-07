@@ -4,7 +4,7 @@ import type { KalshiClient } from '../src/kalshi/KalshiClient.ts';
 import { normalizeMarket, normalizeResult } from '../src/kalshi/PublicKalshiClient.ts';
 import type { EventInfo, Market, MarketResult, Orderbook, RawMarket, SeriesInfo } from '../src/kalshi/types.ts';
 import type { Article, FeedConfig, FeedIngestor } from '../src/news/FeedIngestor.ts';
-import type { TradeDecision } from '../src/paper/ExecutionService.ts';
+import type { TradeDecision } from '../src/execution/ExecutionService.ts';
 
 export function testConfig(override: unknown = {}): Config {
   return deepMerge(structuredClone(DEFAULTS), override);
@@ -116,7 +116,7 @@ export function article(n: number): Article {
 export function decision(over: Partial<TradeDecision> = {}): TradeDecision {
   return {
     runId: 'r1', ticker: 'KXTEST-1', eventTicker: 'KXTEST', marketQuestion: 'Q?', closeTime: null, expectedResolutionAt: null,
-    direction: 'YES', contracts: 3, contractPrice: 3000, cost: 9000, estimatedFees: 500, betAmount: 10000,
+    direction: 'YES', contracts: 3, contractPrice: 3000, limitPrice: 3000, cost: 9000, estimatedFees: 500, betAmount: 10000,
     marketProbability: 0.31, modelProbability: 0.5, probabilityEdgePts: 19, modelConfidence: 0.7,
     estimatedGrossPayout: 30000, estimatedNetProfit: 20500, expectedValue: 5500, reasoning: 'because',
     newsArticleIds: [], modelProvider: 'fake', modelName: 'fake', promptVersion: 'P1', predictionId: null,

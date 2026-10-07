@@ -2,9 +2,17 @@
 // separate later item, so the original publication is never rewritten.
 import type { DB } from '../db/db.ts';
 import { formatDollars, formatPct } from '../money.ts';
+import { getExperiment } from '../paper/bankroll.ts';
 import { allTrades, type PaperTradeRow } from '../paper/trades.ts';
 
-const LABEL = 'PAPER TRADE — NOT A REAL KALSHI ORDER';
+const PAPER_LABEL = 'PAPER TRADE — NOT A REAL KALSHI ORDER';
+
+// LIVE trades are labelled as real orders (or demo orders) with the real amount.
+function label(t: PaperTradeRow, environment: string | null): string {
+  if (t.mode !== 'LIVE') return PAPER_LABEL;
+  const amount = formatDollars(t.cost + t.estimated_fees);
+  return environment === 'production' ? 'LIVE TRADE — REAL MONEY (' + amount + ')' : 'LIVE TRADE — KALSHI DEMO, FAKE MONEY (' + amount + ')';
+}
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -26,7 +34,8 @@ function item(title: string, body: string[], guid: string, date: string, link: s
   ].join('\n');
 }
 
-function openedItem(t: PaperTradeRow, base: string): string {
+function openedItem(t: PaperTradeRow, base: string, env: string | null): string {
+  const LABEL = label(t, env);
   const edge = t.probability_edge_pts;
   return item(
     LABEL + ': ' + t.direction + ' ' + t.market_question,
@@ -35,7 +44,7 @@ function openedItem(t: PaperTradeRow, base: string): string {
       'Market: ' + t.market_question + ' (' + t.ticker + ')',
       'Direction: ' + t.direction,
       'Entry price: ' + formatDollars(t.contract_price) + ' x ' + t.contracts + ' contracts',
-      'Hypothetical bet: ' + formatDollars(t.cost + t.estimated_fees) + ' (incl. ' + formatDollars(t.estimated_fees) + ' modelled fees)',
+      (t.mode === 'LIVE' ? 'Bet: ' : 'Hypothetical bet: ') + formatDollars(t.cost + t.estimated_fees) + ' (incl. ' + formatDollars(t.estimated_fees) + (t.mode === 'LIVE' ? ' Kalshi fees)' : ' modelled fees)'),
       'Market probability: ' + formatPct(t.market_probability, 1),
       'AI probability: ' + formatPct(t.model_probability, 1),
       'Discrepancy: ' + (edge >= 0 ? '+' : '') + edge.toFixed(1) + ' pts',
@@ -47,16 +56,17 @@ function openedItem(t: PaperTradeRow, base: string): string {
   );
 }
 
-function resultItem(t: PaperTradeRow, base: string): string {
+function resultItem(t: PaperTradeRow, base: string, env: string | null): string {
+  const LABEL = label(t, env);
   const outcome = t.status === 'void' ? 'VOID (refunded)' : t.status.toUpperCase();
   return item(
     LABEL + ' RESULT: ' + outcome + ' ' + t.market_question,
     [
       LABEL,
-      'Result for paper trade #' + t.id + ' (' + t.direction + ' ' + t.ticker + '), published ' + t.opened_at,
+      'Result for trade #' + t.id + ' (' + t.direction + ' ' + t.ticker + '), published ' + t.opened_at,
       'Market settled: ' + (t.result ?? '-'),
       'Outcome: ' + outcome,
-      'Hypothetical P/L: ' + formatDollars(t.actual_pnl ?? 0),
+      (t.mode === 'LIVE' ? 'P/L: ' : 'Hypothetical P/L: ') + formatDollars(t.actual_pnl ?? 0),
     ],
     'paper-trade-' + t.id + '-result',
     t.resolved_at!,
@@ -66,19 +76,24 @@ function resultItem(t: PaperTradeRow, base: string): string {
 
 export function tradeFeedXml(db: DB, publicHost: string): string {
   const base = 'https://' + publicHost;
+  const exp = getExperiment(db);
+  const env = exp?.kalshi_environment ?? null;
   const entries: { date: string; xml: string }[] = [];
   for (const t of allTrades(db)) {
-    entries.push({ date: t.opened_at, xml: openedItem(t, base) });
-    if (t.resolved_at) entries.push({ date: t.resolved_at, xml: resultItem(t, base) });
+    entries.push({ date: t.opened_at, xml: openedItem(t, base, env) });
+    if (t.resolved_at) entries.push({ date: t.resolved_at, xml: resultItem(t, base, env) });
   }
+  const live = exp?.mode === 'LIVE';
   entries.sort((a, b) => b.date.localeCompare(a.date));
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<rss version="2.0">',
     '<channel>',
-    '<title>AI Kalshi paper trades</title>',
+    '<title>' + (live ? 'AI Kalshi live trades' : 'AI Kalshi paper trades') + '</title>',
     '<link>' + esc(base) + '/</link>',
-    '<description>Hypothetical trades from an AI paper-trading experiment. ' + LABEL + '. No real money is involved.</description>',
+    '<description>' + esc(live
+      ? 'Trades placed on Kalshi by an AI trading experiment' + (env === 'production' ? ' with real money.' : ' on the demo exchange (fake money).')
+      : 'Hypothetical trades from an AI paper-trading experiment. ' + PAPER_LABEL + '. No real money is involved.') + '</description>',
     ...entries.map((e) => e.xml),
     '</channel>',
     '</rss>',
