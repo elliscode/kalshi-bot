@@ -45,7 +45,9 @@ class FakeTrading implements KalshiTradingClient {
     return { orderId: id, fillCount: count, remainingCount: o.count - count, averageFillPrice: o.yesPrice, averageFeePaid: 100, raw: {} };
   }
 
+  shards: Map<number, number> | null = null; // null: all cash on shard 0
   async getBalance() { return this.balance; }
+  async getShardBalances() { return this.shards ?? new Map([[0, this.balance]]); }
   async createOrder(o: OrderRequest) {
     this.orders.push(o);
     return this.respond(o);
@@ -315,4 +317,36 @@ test('LIVE pipeline places one real order per day; a paused bot still predicts',
   assert.equal(k.orders.length, 1);
   const preds = db.prepare('SELECT COUNT(*) AS n FROM predictions WHERE run_id = ?').get(r2.runId) as { n: number };
   assert.equal(preds.n, 1);
+});
+
+// --- Kalshi shards ----------------------------------------------------------------------------------
+
+test('an order whose shard has too little cash is refused, and the next candidate may be tried', async () => {
+  const { k, exec } = liveSetup();
+  k.shards = new Map([[0, 1_000_000], [2, 0]]);
+  const r = await exec.open(decision({ exchangeIndex: 2 }));
+  assert.ok(r.tradeId === null && r.tryNext && /shard 2/.test(r.reason));
+  assert.equal(k.orders.length, 0);
+  assert.ok((await exec.open(decision({ exchangeIndex: 0 }))).tradeId);
+});
+
+test('LIVE pipeline skips markets on unfunded shards; no funded shard means no trade but full predictions', async () => {
+  const markets = () => new FakeKalshi([rawMarket({ exchange_index: 2 }), rawMarket({ ticker: 'KXTEST-2', exchange_index: 0 })]);
+  const fake = new FakeModel({ predict: () => ({ modelProbability: 0.55, confidence: 0.8 }) });
+  const base = { kalshi: markets(), ingestor: new FakeIngestor([article(1)]), newsModel: fake, predictionModel: fake, fetchPages: false, echo: false };
+
+  const a = liveSetup();
+  a.k.shards = new Map([[0, 1_000_000], [2, 0]]);
+  const r = await runDaily({ ...base, db: a.db, cfg: a.cfg, executor: a.exec });
+  assert.equal(r.decision, 'TRADE');
+  assert.deepEqual(a.k.orders.map((o) => o.ticker), ['KXTEST-2']); // KXTEST-1 ranks first but its shard is empty
+
+  const b = liveSetup();
+  b.k.shards = new Map([[0, 50], [2, 50]]);
+  const r2 = await runDaily({ ...base, kalshi: markets(), db: b.db, cfg: b.cfg, executor: b.exec });
+  assert.equal(r2.decision, 'NO TRADE');
+  assert.match(r2.decisionReason, /not enough Kalshi cash.*shard 0.*shard 2/);
+  assert.equal(b.k.orders.length, 0);
+  const preds = b.db.prepare('SELECT COUNT(*) AS n FROM predictions WHERE run_id = ?').get(r2.runId) as { n: number };
+  assert.equal(preds.n, 2);
 });

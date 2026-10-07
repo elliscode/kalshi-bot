@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { runDaily, type DailyRunDeps } from '../src/jobs/dailyRun.ts';
 import { runResolve } from '../src/jobs/resolveJob.ts';
 import { FakeModel, type FakeOptions } from '../src/models/providers/fake.ts';
-import { currentBalance } from '../src/paper/bankroll.ts';
+import { currentBalance, ensureExperiment, postTransaction } from '../src/paper/bankroll.ts';
 import { PaperExecutionService } from '../src/execution/PaperExecutionService.ts';
 import { openTrades } from '../src/paper/trades.ts';
 
@@ -152,4 +152,20 @@ test('no end date: still trading on day 45', async () => {
   assert.equal(r.status, 'ok');
   assert.equal(r.decision, 'TRADE');
   assert.equal((d.db.prepare('SELECT stopped_at FROM experiment').get() as { stopped_at: string | null }).stopped_at, null);
+});
+
+test('out of money: news, predictions and ranking still run, but no trade', async () => {
+  const d = deps(new FakeKalshi([rawMarket()]), edge());
+  ensureExperiment(d.db, d.cfg);
+  postTransaction(d.db, { kind: 'stake', amount: -95000 }); // $10 -> $0.50, nothing open
+  const r = await runDaily(d);
+  assert.equal(r.status, 'ok');
+  assert.equal(r.decision, 'NO TRADE');
+  assert.match(r.decisionReason, /NOT TRADING/);
+  const preds = d.db.prepare('SELECT COUNT(*) AS n FROM predictions WHERE run_id = ?').get(r.runId) as { n: number };
+  assert.equal(preds.n, 1);
+  // The next day still runs the whole pipeline.
+  const r2 = await runDaily({ ...d, now: () => new Date(Date.now() + 86400000) });
+  assert.equal(r2.status, 'ok');
+  assert.match(r2.decisionReason, /NOT TRADING/);
 });

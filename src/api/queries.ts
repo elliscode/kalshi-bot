@@ -127,3 +127,21 @@ export function runs(db: DB, limit: number) {
 export function run(db: DB, runId: string) {
   return db.prepare('SELECT * FROM strategy_runs WHERE run_id = ?').get(runId) ?? null;
 }
+
+// Estimated OpenAI spend from model_runs (each call's cost comes from the token counts and
+// models.pricing). Calls without a cost (failed before usage came back, or no pricing entry) are
+// counted separately.
+export function aiCost(db: DB) {
+  const totals = (where = '1 = 1', ...params: unknown[]) => db.prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS usd, COUNT(*) AS calls,
+      COALESCE(SUM(cost_usd IS NULL), 0) AS unpriced FROM model_runs WHERE ` + where).get(...params) as { usd: number; calls: number; unpriced: number };
+  const lastRun = db.prepare('SELECT run_id FROM strategy_runs ORDER BY started_at DESC LIMIT 1').get() as { run_id: string } | undefined;
+  const runs = db.prepare('SELECT COUNT(DISTINCT run_id) AS n FROM model_runs WHERE run_id IS NOT NULL').get() as { n: number };
+  const all = totals();
+  return {
+    total: all,
+    last7Days: totals('created_at >= ?', addHours(new Date(), -24 * 7).toISOString()),
+    lastRun: lastRun ? { runId: lastRun.run_id, ...totals('run_id = ?', lastRun.run_id) } : null,
+    perRun: runs.n ? all.usd / runs.n : null,
+    byRole: db.prepare(`SELECT role, COALESCE(SUM(cost_usd), 0) AS usd, COUNT(*) AS calls FROM model_runs GROUP BY role ORDER BY usd DESC`).all(),
+  };
+}

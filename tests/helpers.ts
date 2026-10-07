@@ -115,7 +115,7 @@ export function article(n: number): Article {
 
 export function decision(over: Partial<TradeDecision> = {}): TradeDecision {
   return {
-    runId: 'r1', ticker: 'KXTEST-1', eventTicker: 'KXTEST', marketQuestion: 'Q?', closeTime: null, expectedResolutionAt: null,
+    runId: 'r1', ticker: 'KXTEST-1', eventTicker: 'KXTEST', exchangeIndex: 0, marketQuestion: 'Q?', closeTime: null, expectedResolutionAt: null,
     direction: 'YES', contracts: 3, contractPrice: 3000, limitPrice: 3000, cost: 9000, estimatedFees: 500, betAmount: 10000,
     marketProbability: 0.31, modelProbability: 0.5, probabilityEdgePts: 19, modelConfidence: 0.7,
     estimatedGrossPayout: 30000, estimatedNetProfit: 20500, expectedValue: 5500, reasoning: 'because',

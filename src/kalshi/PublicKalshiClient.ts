@@ -34,6 +34,7 @@ export function normalizeMarket(m: RawMarket): Market {
     volume: parseFp(m.volume_fp),
     volume24h: parseFp(m.volume_24h_fp),
     openInterest: parseFp(m.open_interest_fp),
+    exchangeIndex: m.exchange_index ?? 0,
     raw: m,
   };
 }

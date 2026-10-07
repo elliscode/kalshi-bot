@@ -11,6 +11,7 @@ import {
 } from '../prompts.ts';
 import type { TradeExplainer, TradeExplanation } from '../TradeExplainer.ts';
 import { ModelCallError, type ModelCallMeta, type ModelResult } from '../types.ts';
+import { CallSpacer } from '../spacer.ts';
 
 const SummarySchema = z.object({ line1: z.string().min(1), line2: z.string().min(1), line3: z.string().min(1) });
 
@@ -85,10 +86,12 @@ export class OpenAiModel implements NewsModel, PredictionModel, TradeExplainer {
   readonly explanationPromptVersion = TRADE_EXPLANATION_PROMPT;
   readonly writesReasoning = true;
   private readonly client: OpenAI;
+  private readonly spacer: CallSpacer;
 
-  constructor(model: string, apiKey: string | undefined) {
+  constructor(model: string, apiKey: string | undefined, bufferMs = 0) {
     if (!apiKey) throw new Error('OPENAI_API_KEY is not set (see .env.example)');
     this.model = model;
+    this.spacer = new CallSpacer(bufferMs);
     this.client = new OpenAI({ apiKey, maxRetries: 3, timeout: 120000 });
   }
 
@@ -123,9 +126,12 @@ export class OpenAiModel implements NewsModel, PredictionModel, TradeExplainer {
       outputTokens: null,
       latencyMs: 0,
     };
-    const started = Date.now();
+    let started = Date.now();
     try {
-      const res = await this.client.responses.create(request);
+      const res = await this.spacer.run(() => {
+        started = Date.now(); // latency excludes time queued behind the buffer
+        return this.client.responses.create(request);
+      });
       meta.latencyMs = Date.now() - started;
       meta.modelVersion = res.model ?? null;
       meta.inputTokens = res.usage?.input_tokens ?? null;

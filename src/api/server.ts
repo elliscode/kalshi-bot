@@ -85,6 +85,7 @@ export function createApp(db: DB, cfg: Config, auth: Auth): express.Express {
   api.get('/runs', json(() => q.runs(db, 60)));
   api.get('/runs/:id', json((req) => q.run(db, String(req.params.id))));
   api.get('/analytics', json(() => analytics(db, cfg.timezone)));
+  api.get('/ai-cost', json(() => q.aiCost(db)));
   app.use('/api', api);
 
   return app;

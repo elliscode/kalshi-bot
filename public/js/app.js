@@ -99,7 +99,7 @@
     }
     $('#bankroll-tiles').innerHTML = tiles.join('');
     if (exp?.stopped_at) {
-      $('#bankroll-tiles').insertAdjacentHTML('afterend', '<p class="warn">Experiment stopped: ' + esc(exp.stop_reason) + '</p>');
+      $('#bankroll-tiles').insertAdjacentHTML('afterend', '<p class="warn">Not trading: ' + esc(exp.stop_reason) + '. News, markets and predictions still run every day.</p>');
     }
 
     const r = s.lastRun;
@@ -390,10 +390,31 @@
     $('#run-log-card').scrollIntoView({ behavior: 'smooth' });
   });
 
+  // --- AI cost --------------------------------------------------------------------------------------
+
+  const ROLE_NAMES = { summary: 'Summaries', prediction: 'Predictions', explanation: 'Explanations', prewarm: 'Cache prewarm' };
+
+  function usd(n) {
+    return n === null || n === undefined ? '–' : '$' + n.toFixed(n < 1 ? 4 : 2);
+  }
+
+  async function loadAiCost() {
+    const c = await api('/ai-cost');
+    $('#ai-cost-tiles').innerHTML = [
+      tile('Total', usd(c.total.usd) + '<div class="small muted">' + c.total.calls.toLocaleString() + ' calls</div>'),
+      tile('Last run', c.lastRun ? usd(c.lastRun.usd) + '<div class="small muted">' + esc(c.lastRun.runId) + '</div>' : '–'),
+      tile('Last 7 days', usd(c.last7Days.usd)),
+      tile('Average per run', usd(c.perRun)),
+      ...c.byRole.map((r) => tile(ROLE_NAMES[r.role] || r.role, usd(r.usd) + '<div class="small muted">' + r.calls.toLocaleString() + ' calls</div>')),
+    ].join('');
+    $('#ai-cost-note').textContent = 'Estimated from token counts and the pricing in config.json.' +
+      (c.total.unpriced ? ' ' + c.total.unpriced + ' call(s) have no cost (failed before usage came back, or the model has no pricing entry).' : '');
+  }
+
   // --- boot -----------------------------------------------------------------------------------------
 
   async function refresh() {
-    await Promise.all([loadSummary(), loadBankrollChart(), loadMarkets(), loadNews(), loadTrades()]);
+    await Promise.all([loadSummary(), loadAiCost(), loadBankrollChart(), loadMarkets(), loadNews(), loadTrades()]);
     if (location.hash.startsWith('#trade-')) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }
   refresh().catch(showError);

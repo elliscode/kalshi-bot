@@ -5,6 +5,7 @@ export interface TradeDecision {
   ticker: string;
   eventTicker: string;
   marketQuestion: string;
+  exchangeIndex: number; // Kalshi shard the market trades on
   closeTime: string | null;
   expectedResolutionAt: string | null;
   direction: 'YES' | 'NO';
@@ -39,4 +40,7 @@ export type OpenResult =
 export interface ExecutionService {
   readonly mode: 'PAPER' | 'LIVE';
   open(decision: TradeDecision, now?: Date): Promise<OpenResult>;
+  // LIVE only: cash per Kalshi shard (exchange_index -> ticks), so the strategy can skip markets
+  // whose shard can't pay for the order. PAPER has no shards and leaves this out.
+  shardBalances?(): Promise<Map<number, number>>;
 }

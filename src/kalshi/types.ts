@@ -25,6 +25,7 @@ export interface RawMarket {
   result?: string;
   settlement_value_dollars?: string;
   settlement_ts?: string;
+  exchange_index?: number; // Kalshi shard the market trades on; cash is held per shard
 }
 
 export interface RawEvent {
@@ -64,6 +65,7 @@ export interface Market {
   volume: number;
   volume24h: number;
   openInterest: number;
+  exchangeIndex: number; // Kalshi shard (exchange_index); orders draw only on that shard's cash
   raw: RawMarket;
 }
 

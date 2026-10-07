@@ -4,9 +4,9 @@
   "port": 8090,
   "publicHost": "paper.kalshi.elliscode.com",
   "models": {
-    "summary": { "provider": "openai", "model": "gpt-6-luna" },
-    "prediction": { "provider": "openai-decisions", "model": "gpt-6-luna" },
-    "explanation": { "provider": "openai", "model": "gpt-6-luna" },
+    "summary": { "provider": "openai", "model": "gpt-6-luna", "buffer": 200 },
+    "prediction": { "provider": "openai-decisions", "model": "gpt-6-luna", "buffer": 200 },
+    "explanation": { "provider": "openai", "model": "gpt-6-luna", "buffer": 200 },
     "pricing": {
       "gpt-6-luna": {
         "inputPerMTok": 0.10,

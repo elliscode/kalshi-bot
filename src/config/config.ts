@@ -13,6 +13,9 @@ dotenv.config({ path: path.join(ROOT, '.env'), quiet: true });
 const ModelRef = z.object({
   provider: z.string(),
   model: z.string(),
+  // Milliseconds to wait after each API call finishes before this role's next call starts. Calls
+  // run one at a time when set, which keeps the run under OpenAI's rate limits. 0 = no wait.
+  buffer: z.number().int().min(0).default(0),
 });
 
 const Pricing = z.object({
@@ -102,9 +105,9 @@ export const DEFAULTS: Config = {
   dbPath: 'data/kalshi.db',
   experiment: { startingBankrollDollars: 10 },
   models: {
-    summary: { provider: 'openai', model: 'gpt-6-luna' },
-    prediction: { provider: 'openai', model: 'gpt-6-luna' },
-    explanation: { provider: 'openai', model: 'gpt-6-luna' },
+    summary: { provider: 'openai', model: 'gpt-6-luna', buffer: 0 },
+    prediction: { provider: 'openai', model: 'gpt-6-luna', buffer: 0 },
+    explanation: { provider: 'openai', model: 'gpt-6-luna', buffer: 0 },
     pricing: {
       // Decisions API: $0.10 per million input tokens, no output charge (guide, 2026-10). Cached
       // input is priced at the full rate until bills show otherwise.

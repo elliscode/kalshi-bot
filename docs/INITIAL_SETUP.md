@@ -7,16 +7,16 @@ The setup has four parts:
 1. Install and configure the app.
 2. Check that it works.
 3. Set up DNS and Caddy.
-4. Start it.
+4. Start it in a terminal window.
 
-Everything runs under your user account. Nothing here needs `sudo`.
+Everything runs under your user account. Nothing here needs `sudo`. The server runs only while its terminal window is open; nothing starts it automatically.
 
 ## 1. Mac settings
 
-The scheduler only runs while you're logged in and the Mac is awake.
+The scheduler only runs while the server's terminal window is open and the Mac is awake.
 
-- **Automatic login:** System Settings → Users & Groups → "Automatically log in as" → your user.
 - **No sleep:** System Settings → Energy → turn on "Prevent automatic sleeping when the display is off". A sleeping Mac skips the daily run.
+- **After a restart or power cut,** the server doesn't come back by itself. Log in and start it again (step 8).
 
 ## 2. Install
 
@@ -56,9 +56,9 @@ cp config.example.json config.json
   "port": 8090,
   "publicHost": "paper.kalshi.elliscode.com",
   "models": {
-    "summary": { "provider": "openai", "model": "gpt-6-luna" },
-    "prediction": { "provider": "openai-decisions", "model": "gpt-6-luna" },
-    "explanation": { "provider": "openai", "model": "gpt-6-luna" },
+    "summary": { "provider": "openai", "model": "gpt-6-luna", "buffer": 200 },
+    "prediction": { "provider": "openai-decisions", "model": "gpt-6-luna", "buffer": 200 },
+    "explanation": { "provider": "openai", "model": "gpt-6-luna", "buffer": 200 },
     "pricing": {
       "gpt-6-luna": {
         "inputPerMTok": 0.10,
@@ -84,6 +84,7 @@ cp config.example.json config.json
 | `models.prediction` | probabilities from the Decisions API, one event per call (about $0.13 per run) |
 | `models.explanation` | writes the "written after the decision" explanation for a chosen trade |
 | `models.pricing` | for cost estimates in run logs. Decisions pricing is built in |
+| `models.*.buffer` | milliseconds to wait after each API call of that role before its next call starts, so a run stays under OpenAI's rate limit. Calls of a role run one at a time when it is set; 0 or missing means no wait |
 | `markets` | markets closing 1–24h from now, sports excluded |
 | `eligibility` | the price must have a two-sided quote, a spread of at most 10¢, a YES ask between 20¢ and 80¢, and some 24h volume |
 | `strategy` | a trade needs at least 5% EV per dollar after fees, a disagreement of 5+ points, and confidence of at least 0.25 |
@@ -169,37 +170,50 @@ Caddy gets the Let's Encrypt certificate for the new name by itself on the first
 
 **If no Caddy runs on this Mac yet:**
 1. Install Caddy with `brew install caddy`.
-2. Install the app with `./scripts/install-autostart.sh --with-caddy` in step 8. That runs this repo's own `Caddyfile`, which has the same block.
+2. Run this repo's own `Caddyfile`, which has the same block, in its own terminal window and leave it open:
+
+   ```sh
+   cd ~/git/kalshi-bot
+   caddy run --config Caddyfile
+   ```
 
 ## 8. Start it
 
+Open a terminal window for the server and leave it open:
+
 ```sh
 cd ~/git/kalshi-bot
-./scripts/install-autostart.sh          # add --with-caddy only if step 7 said so
+nvm use            # Node 24 from .nvmrc, needed in each new terminal
+npm start
 ```
 
-This installs a launchd agent that:
-- runs the dashboard server and the scheduler;
-- restarts them if they crash;
-- starts them again at login.
+`npm start` runs `node src/cli.ts serve`: the dashboard server and the scheduler. Its output (scheduler start, run output, login codes) prints in this window.
 
-Logs go to `logs/server.log`.
-
+- **To stop it,** press Ctrl+C in that window. Closing the window stops it too.
+- **It doesn't restart itself.** If it crashes, or the Mac restarts, run `npm start` again.
 - **The daily run** happens at 10:00 New York time. The first real run is day 1.
-- **To start today instead,** run `node src/cli.ts run` once by hand.
+- **To start today instead,** run `node src/cli.ts run` once by hand from a second terminal.
 - **The resolve job** settles positions every 15 minutes.
+
+To also keep a copy of the output in a file, start it this way instead:
+
+```sh
+mkdir -p logs && npm start 2>&1 | tee -a logs/server.log
+```
 
 ## 9. Check that it's working
 
+From a second terminal:
+
 ```sh
-tail -f logs/server.log         # scheduler start, run output, login codes
+cd ~/git/kalshi-bot
 node src/cli.ts status          # day, bankroll, open positions, last run
 curl -sI https://paper.kalshi.elliscode.com | head -1   # expect HTTP/2 200
 ```
 
 To log in to the dashboard:
 1. From a device on the home Wi-Fi, open `https://paper.kalshi.elliscode.com`.
-2. Find the 8-digit code in `logs/server.log`, in a line like `[login] code 12345678 for 192.168.x.x (home)`.
+2. Find the 8-digit code in the server's terminal window, in a line like `[login] code 12345678 for 192.168.x.x (home)`.
 3. Enter the code. The session lasts 4 months and then works from anywhere.
 
 If the site doesn't open from home but works over mobile data, your router can't loop the public address back to the LAN. The android-on-kaios Caddyfile has a commented-out LAN-address block that solves the same problem.
@@ -209,20 +223,21 @@ If the site doesn't open from home but works over mobile data, your router can't
 | Task | Command |
 |---|---|
 | Status | `node src/cli.ts status` |
-| Watch logs | `tail -f logs/server.log` |
+| Watch output | the server's terminal window |
 | Settle positions now | `node src/cli.ts resolve` |
-| Restart the server | `launchctl kickstart -k gui/$(id -u)/com.elliscode.kalshi-bot.server` (the service is named after the folder; `install-autostart.sh` prints it) |
-| Stop autostart | `./scripts/install-autostart.sh --uninstall` |
+| Stop the server | Ctrl+C in the server's terminal window |
+| Restart the server | Ctrl+C, then `npm start` in the same window |
 | Log out all dashboard sessions | `node src/cli.ts auth revoke-all` |
 | Back up the database | `mkdir -p backups && sqlite3 data/kalshi.db ".backup backups/kalshi-$(date +%F).db"` |
 
 To update the code mid-experiment:
-1. `git pull && npm ci`
-2. Restart the server (see the table).
+1. Stop the server with Ctrl+C.
+2. `git pull && npm ci`
+3. `npm start`
 
-Migrations run automatically on start. Re-run `install-autostart.sh` after upgrading Node, because the agent points at a specific Node binary.
+Migrations run automatically on start.
 
-There's no end date: it keeps predicting and trading every day until you stop it with `./scripts/install-autostart.sh --uninstall`. The only automatic stop is the bankroll falling below $1 (the smallest bet) with no positions left open. If you stop it, positions that are still open won't be settled by the bot, so check `status` first and stop once none are open.
+There's no end date: it keeps predicting and trading every day until you stop the server. The only automatic stop is the bankroll falling below $1 (the smallest bet) with no positions left open. If you stop it, positions that are still open won't be settled by the bot, so check `status` first and stop once none are open.
 
 ## Switching to live
 
@@ -280,7 +295,7 @@ The paper experiment keeps its database (`data/kalshi.db`). LIVE gets its own.
    ```
 
 2. In `.env`: `KALSHI_LIVE_TRADING=enabled`
-3. Restart: `launchctl kickstart -k gui/$(id -u)/com.elliscode.kalshi-bot.server`. The log line `Listening on ... [LIVE · DEMO]` confirms the mode, and the dashboard badge changes.
+3. Restart the server: Ctrl+C in its window, then `npm start`. The startup line `Listening on ... [LIVE · DEMO]` confirms the mode, and the dashboard badge changes.
 4. Each day, check `node src/cli.ts live status`. Reconciliation should say OK. A mismatch pauses trading with the reason; fix it on Kalshi, then `node src/cli.ts live resume`.
 
 ### 4. Production (real money)
@@ -295,18 +310,17 @@ The paper experiment keeps its database (`data/kalshi.db`). LIVE gets its own.
    ```
 
 3. In `config.json`: `"dbPath": "data/kalshi-live.db"` and `"kalshi": { "environment": "production" }`.
-4. Run `node src/cli.ts live check`, then restart. The dashboard badge turns red: **LIVE · REAL MONEY**.
+4. Run `node src/cli.ts live check`, then restart the server (Ctrl+C, `npm start`). The dashboard badge turns red: **LIVE · REAL MONEY**.
 
 **To stop trading immediately:** `node src/cli.ts live pause "reason"`. To go back to paper, set `"mode": "PAPER"` and `"dbPath": "data/kalshi.db"`, then restart.
 
 ## Paper and live side by side
 
-You can keep the paper instance running and add a live one next to it. Each instance is its own folder, with its own config, secrets, database, port, hostname and background service. The service is named after the folder.
+You can keep the paper instance running and add a live one next to it. Each instance is its own folder, with its own config, secrets, database, port, hostname and terminal window.
 
 | | Paper (existing) | Live (new) |
 |---|---|---|
 | Folder | `~/git/kalshi-bot` | `~/git/kalshi-bot-live` |
-| Service | `com.elliscode.kalshi-bot.server` | `com.elliscode.kalshi-bot-live.server` |
 | `mode` | `PAPER` | `LIVE` |
 | `port` | `8090` | `8091` |
 | `publicHost` | `paper.kalshi.elliscode.com` | `kalshi.elliscode.com` |
@@ -342,7 +356,7 @@ Leave the paper instance exactly as it is. For the live one:
    ```
 
 4. **DNS:** add a second CNAME, `kalshi` → `android.elliscode.com`.
-5. **Caddy:** add a second block to the existing Caddyfile, then `caddy validate` and `caddy reload` as in step 7. Don't use `--with-caddy` for either instance: one Caddy serves both.
+5. **Caddy:** add a second block to the existing Caddyfile, then `caddy validate` and `caddy reload` as in step 7. One Caddy serves both, so don't start a second one.
 
    ```caddyfile
    kalshi.elliscode.com {
@@ -351,16 +365,12 @@ Leave the paper instance exactly as it is. For the live one:
    ```
 
 6. **Check and test on demo:** run `node src/cli.ts live check`, then do the YES and NO `order-test`s from "Switching to live", all from inside `~/git/kalshi-bot-live`.
-7. **Start it:** run `./scripts/install-autostart.sh` from `~/git/kalshi-bot-live`. It installs `com.elliscode.kalshi-bot-live.server` and leaves the paper service alone.
+7. **Start it:** open a second terminal window and run `nvm use && npm start` from `~/git/kalshi-bot-live`. Leave the paper instance's window running.
 
-Each dashboard has its own login: open `https://paper.kalshi.elliscode.com` for paper and `https://kalshi.elliscode.com` for live. Each instance prints its login codes in its own `logs/server.log`.
+Each dashboard has its own login: open `https://paper.kalshi.elliscode.com` for paper and `https://kalshi.elliscode.com` for live. Each instance prints its login codes in its own terminal window.
 
-**Commands apply to the folder you run them in.** `node src/cli.ts status` in `~/git/kalshi-bot-live` shows the live instance. Restarts use the folder's service name:
+**Commands apply to the folder you run them in.** `node src/cli.ts status` in `~/git/kalshi-bot-live` shows the live instance. To restart one, press Ctrl+C in its window and run `npm start` again.
 
-```sh
-launchctl kickstart -k gui/$(id -u)/com.elliscode.kalshi-bot-live.server
-```
-
-**To update the code,** run `git pull && npm ci` in **both** folders, then restart both services.
+**To update the code,** stop both servers, run `git pull && npm ci` in **both** folders, then start both again.
 
 **Only one LIVE instance per Kalshi account.** Reconciliation pauses trading when it sees a position it didn't open, so two live instances on one account would keep pausing each other. Paper instances have no such limit.

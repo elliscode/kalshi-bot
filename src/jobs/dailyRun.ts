@@ -26,7 +26,7 @@ import { modeLabel } from '../live/mode.ts';
 import { openTrades, tradesOpenedOn } from '../paper/trades.ts';
 import { askLevels, bestPosition, fillWithinBudget, marketProbability, positionFromFills, type Position } from '../strategy/ev.ts';
 import { ineligibleReason } from '../strategy/eligibility.ts';
-import { compareCandidates, disqualification } from '../strategy/rank.ts';
+import { compareCandidates, disqualification, edgePoints } from '../strategy/rank.ts';
 import { tierFor } from '../strategy/sizing.ts';
 import { addHours, localDate, mapPool } from '../time.ts';
 import { RunLog } from './runLog.ts';
@@ -108,16 +108,12 @@ async function runDailyInner(deps: DailyRunDeps): Promise<DailyRunResult> {
   const day = exp ? experimentDay(exp, startedAt, cfg.timezone) : 1;
   const bankroll = () => (exp ? currentBalance(db) : dollarsToTicks(cfg.experiment.startingBankrollDollars));
   const runId = nextRunId(db, localDate(startedAt, cfg.timezone));
-  const skip = (reason: string): DailyRunResult => {
-    db.prepare(`INSERT INTO strategy_runs (run_id, mode, dry_run, started_at, finished_at, status, decision, decision_reason, log)
-      VALUES (?, ?, ?, ?, ?, 'skipped', 'NO TRADE', ?, ?)`).run(runId, deps.executor.mode, deps.dryRun ? 1 : 0, nowIso(startedAt), nowIso(clock()), reason, 'RUN ' + runId + '\n' + reason);
-    log.line('RUN ' + runId + ': ' + reason);
-    return { runId, status: 'skipped', decision: 'NO TRADE', decisionReason: reason, tradeId: null };
-  };
-  if (exp?.stopped_at) return skip('Experiment stopped: ' + exp.stop_reason);
-  if (exp && isBust(db)) {
+  // Out of money stops trading only: news, summaries, markets, predictions and ranking still run
+  // every day so the data keeps building up.
+  let cannotTrade: string | null = exp?.stopped_at ? 'experiment stopped: ' + exp.stop_reason : null;
+  if (!cannotTrade && exp && isBust(db)) {
     stopExperiment(db, BUST_REASON, startedAt);
-    return skip('Bankroll is below $1 with no open positions: experiment stopped');
+    cannotTrade = 'bankroll is below $1 with no open positions';
   }
 
   db.prepare(`INSERT INTO strategy_runs (run_id, mode, dry_run, started_at, status) VALUES (?, ?, ?, ?, 'running')`)
@@ -355,7 +351,7 @@ async function runDailyInner(deps: DailyRunDeps): Promise<DailyRunResult> {
         ).lastInsertRowid);
         scored.push({
           market: m, event, series: s, snapshotId: snapshotIds.get(m.ticker)!, prediction: p, predictionId,
-          marketProbability: mp, edgePts: (p.modelProbability - mp) * 100,
+          marketProbability: mp, edgePts: edgePoints(p.modelProbability, mp),
           position: tier.bet > 0 ? bestPosition(m, p.modelProbability, tier.bet, s.fee) : null,
           rank: null, qualifyReason: null,
         });
@@ -404,6 +400,10 @@ async function runDailyInner(deps: DailyRunDeps): Promise<DailyRunResult> {
     // 9. Decide ----------------------------------------------------------------------------------
     log.line('');
     log.line('Decision:');
+    if (cannotTrade) {
+      log.line('  NO TRADE — NOT TRADING (' + cannotTrade + ')');
+      return { decision: 'NO TRADE', reason: 'NOT TRADING: ' + cannotTrade, tradeId: null };
+    }
     // At most one new paper trade per local day; earlier positions may still be open.
     const today = tradesOpenedOn(db, localDate(now, cfg.timezone), cfg.timezone);
     if (today.length) {
@@ -430,8 +430,27 @@ async function runDailyInner(deps: DailyRunDeps): Promise<DailyRunResult> {
       return { decision: 'NO TRADE', reason: 'every qualifying market already has an open position', tradeId: null };
     }
 
+    // LIVE: Kalshi holds cash per shard and an order only draws on its market's shard. Go down the
+    // ranking past markets whose shard can't pay for the position.
+    let funded = fresh;
+    if (deps.executor.shardBalances) {
+      const cash = await deps.executor.shardBalances();
+      const shardCash = (i: number) => cash.get(i) ?? 0;
+      funded = fresh.filter((c) => shardCash(c.market.exchangeIndex) >= c.position!.cost + c.position!.fee);
+      for (const c of fresh.filter((x) => !funded.includes(x))) {
+        log.line('  skipped ' + c.market.ticker + ': Kalshi shard ' + c.market.exchangeIndex + ' has ' +
+          formatDollars(shardCash(c.market.exchangeIndex)) + ', position needs ' + formatDollars(c.position!.cost + c.position!.fee));
+      }
+      if (!funded.length) {
+        const shards = [...new Set(fresh.map((c) => c.market.exchangeIndex))].sort((a, b) => a - b)
+          .map((i) => 'shard ' + i + ' ' + formatDollars(shardCash(i))).join(', ');
+        log.line('  NO TRADE — not enough Kalshi cash on any qualifying market\'s shard (' + shards + ')');
+        return { decision: 'NO TRADE', reason: 'not enough Kalshi cash on any qualifying market\'s shard (' + shards + ')', tradeId: null };
+      }
+    }
+
     let lastFailure: string | null = null;
-    for (const c of fresh.slice(0, FILL_ATTEMPTS)) {
+    for (const c of funded.slice(0, FILL_ATTEMPTS)) {
       const book = await kalshi.getOrderbook(c.market.ticker);
       const direction = c.position!.direction;
       const fills = fillWithinBudget(askLevels(direction, book), tier.bet, c.series.fee);
@@ -477,7 +496,7 @@ async function runDailyInner(deps: DailyRunDeps): Promise<DailyRunResult> {
         return { decision: 'NO TRADE', reason: 'DRY RUN — would trade ' + direction + ' ' + c.market.ticker, tradeId: null };
       }
       const opened = await deps.executor.open({
-        runId, ticker: c.market.ticker, eventTicker: c.market.eventTicker, marketQuestion: question,
+        runId, ticker: c.market.ticker, eventTicker: c.market.eventTicker, exchangeIndex: c.market.exchangeIndex, marketQuestion: question,
         closeTime: c.market.closeTime, expectedResolutionAt: c.market.expectedExpirationTime ?? c.market.closeTime,
         direction, contracts: pos.contracts, contractPrice: pos.avgPrice, cost: pos.cost, estimatedFees: pos.fee,
         limitPrice: Math.max(...pos.fills.map((f) => f.price)),

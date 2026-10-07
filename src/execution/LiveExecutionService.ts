@@ -37,6 +37,10 @@ export class LiveExecutionService implements ExecutionService {
     this.delayMs = opts.retryDelayMs ?? 1000;
   }
 
+  shardBalances(): Promise<Map<number, number>> {
+    return this.client.getShardBalances();
+  }
+
   async open(d: TradeDecision, now: Date = new Date()): Promise<OpenResult> {
     const pause = pauseState(this.db);
     if (pause.paused) return { tradeId: null, reason: 'trading paused: ' + pause.reason, tryNext: false };
@@ -49,9 +53,10 @@ export class LiveExecutionService implements ExecutionService {
       throw new Error('Order ' + formatDollars(total) + ' exceeds the tier bet ' + formatDollars(tier.bet) + '; refusing to trade');
     }
 
-    const balance = await this.client.getBalance();
-    if (balance < total) {
-      return { tradeId: null, reason: 'Kalshi balance ' + formatDollars(balance) + ' is below the order ' + formatDollars(total), tryNext: false };
+    // Cash is held per shard and an order only draws on its market's shard.
+    const shardCash = (await this.client.getShardBalances()).get(d.exchangeIndex) ?? 0;
+    if (shardCash < total) {
+      return { tradeId: null, reason: 'Kalshi shard ' + d.exchangeIndex + ' has ' + formatDollars(shardCash) + ', below the order ' + formatDollars(total), tryNext: true };
     }
     const held = (await this.client.getPositions()).find((p) => p.ticker === d.ticker);
     if (held) return { tradeId: null, reason: 'Kalshi already shows a position in ' + d.ticker, tryNext: true };

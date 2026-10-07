@@ -9,10 +9,11 @@ import { OpenAiModel } from './providers/openai.ts';
 import { OpenAiDecisionsModel } from './providers/openaiDecisions.ts';
 import type { TradeExplainer } from './TradeExplainer.ts';
 
-function build(provider: string, model: string): OpenAiModel | FakeModel {
+// Each call builds a separate instance, so every role queues its calls behind its own buffer.
+function build(provider: string, model: string, bufferMs = 0): OpenAiModel | FakeModel {
   switch (provider) {
     case 'openai':
-      return new OpenAiModel(model, secrets.openaiApiKey);
+      return new OpenAiModel(model, secrets.openaiApiKey, bufferMs);
     case 'fake':
       return new FakeModel();
     default:
@@ -21,18 +22,18 @@ function build(provider: string, model: string): OpenAiModel | FakeModel {
 }
 
 export function newsModelFromConfig(cfg: Config): NewsModel {
-  return build(cfg.models.summary.provider, cfg.models.summary.model);
+  return build(cfg.models.summary.provider, cfg.models.summary.model, cfg.models.summary.buffer);
 }
 
 // `providerOverride` (cli: run --prediction-provider) swaps the provider for one run.
 export function predictionModelFromConfig(cfg: Config, providerOverride?: string): PredictionModel {
   const provider = providerOverride ?? cfg.models.prediction.provider;
   if (provider === 'openai-decisions') {
-    return new OpenAiDecisionsModel(cfg.models.prediction.model, secrets.openaiApiKey, cfg.prediction.decisionsMaxMarketsPerCall);
+    return new OpenAiDecisionsModel(cfg.models.prediction.model, secrets.openaiApiKey, cfg.prediction.decisionsMaxMarketsPerCall, undefined, cfg.models.prediction.buffer);
   }
-  return build(provider, cfg.models.prediction.model);
+  return build(provider, cfg.models.prediction.model, cfg.models.prediction.buffer);
 }
 
 export function explainerFromConfig(cfg: Config): TradeExplainer {
-  return build(cfg.models.explanation.provider, cfg.models.explanation.model);
+  return build(cfg.models.explanation.provider, cfg.models.explanation.model, cfg.models.explanation.buffer);
 }

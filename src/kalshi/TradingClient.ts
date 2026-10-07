@@ -52,7 +52,9 @@ export interface Settlement {
 
 export interface KalshiTradingClient {
   readonly environment: 'demo' | 'production';
-  getBalance(): Promise<number>; // ticks
+  getBalance(): Promise<number>; // ticks, all shards
+  // Cash per Kalshi shard (exchange_index -> ticks). An order can only use its market's shard.
+  getShardBalances(): Promise<Map<number, number>>;
   createOrder(order: OrderRequest): Promise<OrderResult>;
   getFills(q: { orderId?: string; ticker?: string; minTs?: Date }): Promise<Fill[]>;
   getPositions(): Promise<Position[]>;
@@ -150,6 +152,13 @@ export class AuthenticatedKalshiClient implements KalshiTradingClient {
   async getBalance(): Promise<number> {
     const r = await this.get<{ balance: number }>('/portfolio/balance');
     return centsToTicks(r.balance);
+  }
+
+  async getShardBalances(): Promise<Map<number, number>> {
+    const r = await this.get<{ balance: number; balance_breakdown?: { balance: string; exchange_index: number }[] }>('/portfolio/balance');
+    // No breakdown means an unsharded account: everything is on the default shard 0.
+    if (!r.balance_breakdown?.length) return new Map([[0, centsToTicks(r.balance)]]);
+    return new Map(r.balance_breakdown.map((b) => [b.exchange_index, parseDollars(b.balance) ?? 0]));
   }
 
   // Never retried: a retry could place a second order.

@@ -11,6 +11,12 @@ export interface Scored {
   evPerDollar: number;
 }
 
+// Model minus market in percentage points. Rounded so float error doesn't push an exact edge under
+// a threshold: (0.38 - 0.33) * 100 is 4.999999999999999 unrounded.
+export function edgePoints(modelProbability: number, marketProbability: number): number {
+  return Math.round((modelProbability - marketProbability) * 100 * 1e6) / 1e6;
+}
+
 // Largest expected value in dollars after fees first; ties broken by absolute edge. Dollars, not
 // EV per dollar: the bet size is fixed per tier, and per-dollar ranking rewards positions that are
 // tiny only because little size was offered at the quote.

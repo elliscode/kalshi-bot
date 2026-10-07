@@ -11,6 +11,7 @@ import {
   MARKET_PREDICTION_DECISIONS_PROMPT, eventMessage, fillTemplate, newsMessage, promptSections,
 } from '../prompts.ts';
 import { ModelCallError, type ModelCallMeta, type ModelResult } from '../types.ts';
+import { CallSpacer } from '../spacer.ts';
 
 export const NO_WRITTEN_REASONING = '(Decisions API: no written reasoning)';
 
@@ -51,10 +52,12 @@ export class OpenAiDecisionsModel implements PredictionModel {
   readonly writesReasoning = false;
   private readonly client: DecisionsClient;
   private readonly maxMarketsPerCall: number;
+  private readonly spacer: CallSpacer;
 
-  constructor(model: string, apiKey: string | undefined, maxMarketsPerCall: number, client?: DecisionsClient) {
+  constructor(model: string, apiKey: string | undefined, maxMarketsPerCall: number, client?: DecisionsClient, bufferMs = 0) {
     if (!client && !apiKey) throw new Error('OPENAI_API_KEY is not set (see .env.example)');
     this.model = model;
+    this.spacer = new CallSpacer(bufferMs);
     this.maxMarketsPerCall = maxMarketsPerCall;
     this.client = client ?? (new OpenAI({ apiKey, maxRetries: 3, timeout: 120000 }) as unknown as DecisionsClient);
   }
@@ -125,9 +128,12 @@ export class OpenAiDecisionsModel implements PredictionModel {
       outputTokens: null,
       latencyMs: 0,
     };
-    const started = Date.now();
+    let started = Date.now();
     try {
-      const response = await this.client.decisions.create(request);
+      const response = await this.spacer.run(() => {
+        started = Date.now(); // latency excludes time queued behind the buffer
+        return this.client.decisions.create(request);
+      });
       meta.latencyMs = Date.now() - started;
       meta.modelVersion = response.model ?? null;
       meta.responseJson = JSON.stringify(response.answers);
