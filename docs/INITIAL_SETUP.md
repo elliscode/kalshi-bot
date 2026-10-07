@@ -38,25 +38,59 @@ npm ci
 
 ## 3. Secrets and config
 
-Neither file is in git. Copy both from the machine where you did the dry runs, using `scp` or AirDrop rather than email or chat. Alternatively, create them fresh:
+Neither `.env` nor `config.json` is in git.
+- **`.env`** holds your OpenAI key. Copy it from the machine where you did the dry runs, using `scp` or AirDrop rather than email or chat, or create it fresh.
+- **`config.json`** has no secrets. Create it from the example:
 
 ```sh
-cp .env.example .env               # then set OPENAI_API_KEY=...
+cp .env.example .env               # (if creating fresh) then set OPENAI_API_KEY=...
 cp config.example.json config.json
 ```
 
-If you create `config.json` fresh, add the pricing so run logs show costs. Also apply the settings you chose: a price band of 0.20–0.80 and a confidence threshold of 0.25.
+`config.example.json` is the exact configuration used for the paper run, so the copy needs no edits:
 
 ```json
-"models": {
-  "summary": { "provider": "openai", "model": "gpt-6-luna" },
-  "prediction": { "provider": "openai", "model": "gpt-6-luna" },
-  "pricing": {
-    "gpt-6-luna": { "inputPerMTok": 0.10, "cachedInputPerMTok": 0.01, "outputPerMTok": 0.50 }
-  }
-},
-"strategy": { "minEvPerDollar": 0.05, "minEdgePts": 5, "minConfidence": 0.25 }
+{
+  "mode": "PAPER",
+  "timezone": "America/New_York",
+  "port": 8090,
+  "publicHost": "paper.kalshi.elliscode.com",
+  "models": {
+    "summary": { "provider": "openai", "model": "gpt-6-luna" },
+    "prediction": { "provider": "openai-decisions", "model": "gpt-6-luna" },
+    "explanation": { "provider": "openai", "model": "gpt-6-luna" },
+    "pricing": {
+      "gpt-6-luna": {
+        "inputPerMTok": 0.10,
+        "cachedInputPerMTok": 0.01,
+        "outputPerMTok": 0.50
+      }
+    }
+  },
+  "markets": { "horizonHours": 24, "minHoursToClose": 1, "excludedCategories": ["Sports"] },
+  "eligibility": { "maxSpread": 0.10, "minYesAsk": 0.20, "maxYesAsk": 0.80, "minVolume24h": 1 },
+  "strategy": { "minEvPerDollar": 0.05, "minEdgePts": 5, "minConfidence": 0.25 },
+  "prediction": { "concurrency": 4, "maxCallsPerRun": 250 },
+  "schedule": { "enabled": true, "dailyRun": "0 10 * * *", "resolve": "*/15 * * * *", "snapshot": "5 * * * *" },
+  "kalshi": { "environment": "demo" }
+}
 ```
+
+| Setting | Meaning |
+|---|---|
+| `mode` | `PAPER` simulates trades. `LIVE` places real orders (see "Switching to live") |
+| `port`, `publicHost` | where this instance listens, and its public hostname |
+| `models.summary` | 3-line article summaries (Responses API) |
+| `models.prediction` | probabilities from the Decisions API, one event per call (about $0.13 per run) |
+| `models.explanation` | writes the "written after the decision" explanation for a chosen trade |
+| `models.pricing` | for cost estimates in run logs. Decisions pricing is built in |
+| `markets` | markets closing 1–24h from now, sports excluded |
+| `eligibility` | the price must have a two-sided quote, a spread of at most 10¢, a YES ask between 20¢ and 80¢, and some 24h volume |
+| `strategy` | a trade needs at least 5% EV per dollar after fees, a disagreement of 5+ points, and confidence of at least 0.25 |
+| `schedule` | daily run at 10:00, settle every 15 minutes, price snapshots hourly (New York time) |
+| `kalshi.environment` | only matters in LIVE mode |
+
+The database path isn't set, so it defaults to `data/kalshi.db`.
 
 Lock down the secrets file:
 
