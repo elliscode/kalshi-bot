@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--CSRF-->
+<title>AI Kalshi Paper Trader</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>AI Kalshi Paper Trader</h1>
+    <span class="badge paper">PAPER ONLY · fake money</span>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="dashboard" role="tab">Dashboard</button>
+    <button class="tab" data-tab="analytics" role="tab">Analytics</button>
+    <button class="tab" data-tab="runs" role="tab">Runs</button>
+  </nav>
+  <div id="run-status" class="run-status"></div>
+</header>
+
+<main>
+  <section id="tab-dashboard" class="tab-panel">
+    <section class="card" id="bankroll">
+      <h2>Bankroll</h2>
+      <div class="tiles" id="bankroll-tiles"></div>
+      <div class="chart-wrap">
+        <h3>Fake bankroll over time</h3>
+        <div id="bankroll-chart" class="chart"></div>
+      </div>
+    </section>
+
+    <section class="card" id="position">
+      <h2>Open paper positions</h2>
+      <div id="position-body"></div>
+    </section>
+
+    <section class="card" id="markets">
+      <div class="card-head">
+        <h2>Eligible markets</h2>
+        <span class="muted" id="markets-run"></span>
+      </div>
+      <p class="muted small" id="markets-summary"></p>
+      <div class="table-wrap">
+        <table class="data" id="markets-table">
+          <thead><tr>
+            <th data-sort="rank" class="num">Rank</th>
+            <th data-sort="title">Market</th>
+            <th data-sort="close_time">Resolves</th>
+            <th data-sort="market_probability" class="num">Market %</th>
+            <th data-sort="model_probability" class="num">AI %</th>
+            <th data-sort="edge_pts" class="num">Difference</th>
+            <th data-sort="ev" class="num">Expected value</th>
+            <th data-sort="entry_price" class="num">Price</th>
+            <th data-sort="direction">Direction</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <button class="link" id="markets-more" hidden>Show all</button>
+    </section>
+
+    <section class="card" id="news">
+      <div class="card-head">
+        <h2>Today's news</h2>
+        <span class="muted" id="news-count"></span>
+      </div>
+      <ul class="news" id="news-list"></ul>
+    </section>
+
+    <section class="card" id="trades">
+      <h2>Historical trades</h2>
+      <div class="table-wrap">
+        <table class="data" id="trades-table">
+          <thead><tr>
+            <th>Date</th><th>Market</th><th>Direction</th><th class="num">Entry</th><th class="num">AI %</th>
+            <th class="num">Market %</th><th class="num">Edge</th><th class="num">Bet</th><th>Result</th><th class="num">P/L</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </section>
+
+  <section id="tab-analytics" class="tab-panel" hidden>
+    <section class="card">
+      <h2>Performance</h2>
+      <div class="tiles" id="analytics-tiles"></div>
+    </section>
+    <section class="card">
+      <h2>Calibration: AI vs market vs outcome</h2>
+      <p class="muted small" id="calibration-note"></p>
+      <div class="table-wrap"><table class="data" id="calibration-table"></table></div>
+      <div class="table-wrap"><table class="data" id="brier-table"></table></div>
+    </section>
+    <section class="card">
+      <h2>P/L breakdowns</h2>
+      <div class="grid2" id="breakdowns"></div>
+    </section>
+  </section>
+
+  <section id="tab-runs" class="tab-panel" hidden>
+    <section class="card">
+      <h2>Runs</h2>
+      <div class="table-wrap">
+        <table class="data" id="runs-table">
+          <thead><tr><th>Run</th><th>Status</th><th>Decision</th><th>Reason</th><th class="num">Model cost</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="card" id="run-log-card" hidden>
+      <h2 id="run-log-title">Run log</h2>
+      <pre class="log" id="run-log"></pre>
+    </section>
+  </section>
+</main>
+
+<dialog id="detail">
+  <form method="dialog" class="dialog-close"><button aria-label="Close">×</button></form>
+  <div id="detail-body"></div>
+</dialog>
+
+<script src="/js/app.js"></script>
+</body>
+</html>

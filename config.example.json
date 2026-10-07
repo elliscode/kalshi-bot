@@ -1,0 +1,14 @@
+{
+  "timezone": "America/New_York",
+  "port": 8090,
+  "publicHost": "kalshi.elliscode.com",
+  "models": {
+    "summary": { "provider": "openai", "model": "gpt-6-luna" },
+    "prediction": { "provider": "openai", "model": "gpt-6-luna" }
+  },
+  "markets": { "horizonHours": 24, "minHoursToClose": 1, "excludedCategories": ["Sports"] },
+  "eligibility": { "maxSpread": 0.10, "minYesAsk": 0.20, "maxYesAsk": 0.80, "minVolume24h": 1 },
+  "strategy": { "minEvPerDollar": 0.05, "minEdgePts": 5, "minConfidence": 0.5 },
+  "prediction": { "concurrency": 4, "maxCallsPerRun": 250 },
+  "schedule": { "enabled": true, "dailyRun": "0 10 * * *", "resolve": "*/15 * * * *", "snapshot": "5 * * * *" }
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Example Atom</title>
+  <id>urn:example:feed</id>
+  <updated>2026-10-06T12:00:00Z</updated>
+  <entry>
+    <title type="html">Oil &lt;em&gt;jumps&lt;/em&gt; 3%</title>
+    <link href="https://www.news.example.com/2026/10/06/fed#comments"/>
+    <id>tag:example.com,2026:oil</id>
+    <updated>2026-10-06T12:00:00Z</updated>
+    <summary>Brent crude rose after supply news.</summary>
+  </entry>
+</feed>
